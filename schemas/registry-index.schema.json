@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/kvcs-labs/kveria-plugins/schemas/registry-index.schema.json",
+  "title": "Kveria Plugin Registry Catalog v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "generatedAt", "plugins"],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "generatedAt": {
+      "type": "string",
+      "minLength": 10
+    },
+    "plugins": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "version",
+          "kind",
+          "status",
+          "trustLevel",
+          "license",
+          "capabilities",
+          "networkAllow"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,38}\\.[a-z0-9][a-z0-9-]{0,62}$"
+          },
+          "name": { "type": "string", "minLength": 1 },
+          "version": {
+            "type": "string",
+            "pattern": "^\\d+\\.\\d+\\.\\d+(-[a-z0-9.-]+)?$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["provider", "ingestor", "retriever", "workbench-panel"]
+          },
+          "status": {
+            "type": "string",
+            "enum": ["active", "deprecated", "planned"]
+          },
+          "trustLevel": {
+            "type": "string",
+            "enum": ["official", "verified", "community"]
+          },
+          "license": { "type": "string", "minLength": 1 },
+          "capabilities": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "networkAllow": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "localManifestPath": { "type": "string" },
+          "manifestUrl": { "type": "string" },
+          "bundleUrl": { "type": "string" },
+          "manifest_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "bundle_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      }
+    }
+  }
+}

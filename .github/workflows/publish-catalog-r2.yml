@@ -1,0 +1,44 @@
+name: Publish Catalog to R2
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "registry/**"
+      - "plugins/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish-r2:
+    name: Emit R2 Catalog Artifacts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: canary
+      - run: bun install --frozen-lockfile
+      - run: bun run scripts/verify-registry.ts
+      - name: Build deterministic R2 bundle
+        run: |
+          set -euo pipefail
+          mkdir -p dist/r2
+          cp registry/catalog.v1.json dist/r2/catalog.v1.json
+          cp registry/revoked.json dist/r2/revoked.json
+          sha256sum dist/r2/catalog.v1.json > dist/r2/catalog.v1.json.sha256
+          sha256sum dist/r2/revoked.json > dist/r2/revoked.json.sha256
+      - name: Upload R2 bundle to Cloudflare R2 (when configured)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ vars.R2_PLUGINS_BUCKET }}
+          R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+        run: |
+          if [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${R2_BUCKET:-}" ] || [ -z "${R2_ENDPOINT:-}" ]; then
+            echo "::notice::R2 credentials/vars not configured; skipping live R2 sync during incubation."
+            exit 0
+          fi
+          aws s3 sync dist/r2/ "s3://${R2_BUCKET}/" --endpoint-url "${R2_ENDPOINT}"
