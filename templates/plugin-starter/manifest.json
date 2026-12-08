@@ -1,0 +1,11 @@
+{
+  "id": "official.plugin-starter",
+  "name": "Kveria Plugin Starter",
+  "version": "0.0.1",
+  "kind": "ingestor",
+  "entryPoint": "src/index.ts",
+  "minKveriaVersion": "0.0.1",
+  "license": "MIT",
+  "capabilities": ["vault:read"],
+  "networkAllow": []
+}

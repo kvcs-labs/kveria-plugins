@@ -1,0 +1,11 @@
+{
+  "id": "official.markdown-vault-ingestor",
+  "name": "Markdown Vault Span Ingestor",
+  "version": "0.0.1",
+  "kind": "ingestor",
+  "entryPoint": "src/index.ts",
+  "minKveriaVersion": "0.0.1",
+  "license": "MIT",
+  "capabilities": ["vault:read"],
+  "networkAllow": []
+}

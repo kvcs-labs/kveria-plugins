@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/kvcs-labs/kveria-plugins/schemas/plugin-manifest.schema.json",
+  "title": "Kveria Plugin Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "version",
+    "kind",
+    "entryPoint",
+    "minKveriaVersion",
+    "license",
+    "capabilities",
+    "networkAllow"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,38}\\.[a-z0-9][a-z0-9-]{0,62}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(-[a-z0-9.-]+)?$"
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["provider", "ingestor", "retriever", "workbench-panel"]
+    },
+    "entryPoint": {
+      "type": "string",
+      "minLength": 1
+    },
+    "minKveriaVersion": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(-[a-z0-9.-]+)?$"
+    },
+    "license": {
+      "type": "string",
+      "minLength": 1
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "vault:read",
+          "vault:write",
+          "llm:complete",
+          "llm:embed",
+          "network:outbound",
+          "pty:spawn",
+          "ui:panel"
+        ]
+      }
+    },
+    "networkAllow": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

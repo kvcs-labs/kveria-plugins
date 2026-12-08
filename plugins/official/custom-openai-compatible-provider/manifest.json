@@ -1,0 +1,11 @@
+{
+  "id": "official.custom-openai-compatible-provider",
+  "name": "Official OpenAI-Compatible Custom Provider",
+  "version": "0.0.1",
+  "kind": "provider",
+  "entryPoint": "src/index.ts",
+  "minKveriaVersion": "0.0.1",
+  "license": "MIT",
+  "capabilities": ["llm:complete", "llm:embed", "network:outbound"],
+  "networkAllow": ["https://api.openai.com"]
+}

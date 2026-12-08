@@ -1,0 +1,24 @@
+{
+  "name": "kveria-plugins",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "bun": ">=1.4.6-canary.0",
+    "node": ">=26.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kvcs-labs/kveria-plugins.git"
+  },
+  "scripts": {
+    "check": "just check",
+    "verify": "bun run scripts/verify-registry.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "carryctx": "0.12.0",
+    "lefthook": "2.3.2"
+  }
+}
