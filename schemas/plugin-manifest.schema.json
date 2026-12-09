@@ -32,6 +32,16 @@
       "type": "string",
       "enum": ["provider", "ingestor", "retriever", "workbench-panel"]
     },
+    "runtime": {
+      "type": "string",
+      "enum": ["js-utility", "wasm", "sidecar", "remote"]
+    },
+    "platforms": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "entryPoint": {
       "type": "string",
       "minLength": 1
@@ -54,6 +64,7 @@
           "llm:complete",
           "llm:embed",
           "network:outbound",
+          "process:spawn",
           "pty:spawn",
           "ui:panel"
         ]

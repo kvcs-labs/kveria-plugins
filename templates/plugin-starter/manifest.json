@@ -3,6 +3,7 @@
   "name": "Kveria Plugin Starter",
   "version": "0.0.1",
   "kind": "ingestor",
+  "runtime": "js-utility",
   "entryPoint": "src/index.ts",
   "minKveriaVersion": "0.0.1",
   "license": "MIT",

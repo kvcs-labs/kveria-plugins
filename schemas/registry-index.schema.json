@@ -44,6 +44,14 @@
             "type": "string",
             "enum": ["provider", "ingestor", "retriever", "workbench-panel"]
           },
+          "runtime": {
+            "type": "string",
+            "enum": ["js-utility", "wasm", "sidecar", "remote"]
+          },
+          "platforms": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
           "status": {
             "type": "string",
             "enum": ["active", "deprecated", "planned"]

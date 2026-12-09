@@ -40,7 +40,7 @@ describe("Plugin Registry Verification & Official Reference Plugins", () => {
     expect(errors.some((e) => e.includes("SHA-256 mismatch"))).toBe(true);
   });
 
-  test("classifies capability escalations accurately", () => {
+  test("classifies capability and runtime escalations accurately", () => {
     const escalated: RegistryCatalog = {
       ...catalog,
       plugins: catalog.plugins.map((entry) =>
@@ -52,9 +52,54 @@ describe("Plugin Registry Verification & Official Reference Plugins", () => {
     expect(classifyCapabilityDiff(catalog, escalated)).toBe(
       "capability-escalation-review",
     );
+    const runtimeChanged: RegistryCatalog = {
+      ...catalog,
+      plugins: catalog.plugins.map((entry) =>
+        entry.id === "official.markdown-vault-ingestor"
+          ? { ...entry, runtime: "sidecar" }
+          : entry,
+      ),
+    };
+    expect(classifyCapabilityDiff(catalog, runtimeChanged)).toBe(
+      "capability-escalation-review",
+    );
     expect(classifyCapabilityDiff(catalog, catalog)).toBe(
       "safe-update-auto-merge",
     );
+  });
+
+  test("rejects non-.kvpkg bundleUrl and accepts process:spawn sidecar declarations", () => {
+    const nonKvpkg: RegistryCatalog = {
+      ...catalog,
+      plugins: catalog.plugins.map((entry) =>
+        entry.id === "official.markdown-vault-ingestor"
+          ? {
+              ...entry,
+              bundleUrl:
+                "https://plugins.kveria.com/bundles/official.markdown-vault-ingestor/0.0.1/bundle.tar.gz",
+            }
+          : entry,
+      ),
+    };
+    expect(
+      verifyRegistryCatalog(nonKvpkg, revoked, repoRoot).some((e) =>
+        e.includes(".kvpkg"),
+      ),
+    ).toBe(true);
+
+    const validSidecar: RegistryCatalog = {
+      ...catalog,
+      plugins: catalog.plugins.map((entry) =>
+        entry.id === "official.markdown-vault-ingestor"
+          ? {
+              ...entry,
+              runtime: "sidecar",
+              capabilities: ["vault:read", "process:spawn"],
+            }
+          : entry,
+      ),
+    };
+    expect(verifyRegistryCatalog(validSidecar, revoked, repoRoot)).toEqual([]);
   });
 
   test("executes starter, markdown ingestor, and scoped provider plugins cleanly", async () => {

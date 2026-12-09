@@ -30,6 +30,10 @@ jobs:
           cp registry/revoked.json dist/r2/revoked.json
           sha256sum dist/r2/catalog.v1.json > dist/r2/catalog.v1.json.sha256
           sha256sum dist/r2/revoked.json > dist/r2/revoked.json.sha256
+          if [ -d dist/bundles ]; then
+            mkdir -p dist/r2/bundles
+            (cd dist && find bundles -type f -name '*.kvpkg' -exec cp --parents {} r2/ \;)
+          fi
       - name: Upload R2 bundle to Cloudflare R2 (when configured)
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

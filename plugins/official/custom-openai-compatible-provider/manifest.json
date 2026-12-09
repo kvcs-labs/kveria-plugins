@@ -3,6 +3,7 @@
   "name": "Official OpenAI-Compatible Custom Provider",
   "version": "0.0.1",
   "kind": "provider",
+  "runtime": "js-utility",
   "entryPoint": "src/index.ts",
   "minKveriaVersion": "0.0.1",
   "license": "MIT",
