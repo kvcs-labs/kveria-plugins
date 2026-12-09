@@ -8,6 +8,8 @@ export interface RegistryPluginEntry {
   readonly name: string;
   readonly version: string;
   readonly kind: "provider" | "ingestor" | "retriever" | "workbench-panel";
+  readonly runtime?: "js-utility" | "wasm" | "sidecar" | "remote";
+  readonly platforms?: readonly string[];
   readonly status: "active" | "deprecated" | "planned";
   readonly trustLevel: "official" | "verified" | "community";
   readonly license: string;
@@ -64,9 +66,12 @@ const ALLOWED_CAPABILITIES = new Set([
   "llm:complete",
   "llm:embed",
   "network:outbound",
+  "process:spawn",
   "pty:spawn",
   "ui:panel",
 ]);
+
+const ALLOWED_RUNTIMES = new Set(["js-utility", "wasm", "sidecar", "remote"]);
 
 function isImmutableHttpsUrl(rawUrl: string): boolean {
   if (!rawUrl.startsWith("https://")) {
@@ -110,7 +115,11 @@ export function classifyCapabilityDiff(
     if (prev.status === "planned" && next.status === "active") {
       return "new-plugin-review";
     }
-    if (prev.kind !== next.kind || prev.trustLevel !== next.trustLevel) {
+    if (
+      prev.kind !== next.kind ||
+      prev.trustLevel !== next.trustLevel ||
+      (prev.runtime ?? "js-utility") !== (next.runtime ?? "js-utility")
+    ) {
       hasEscalation = true;
     }
     const prevCaps = new Set(prev.capabilities);
@@ -169,6 +178,12 @@ export function verifyRegistryCatalog(
       }
     }
 
+    if (entry.runtime !== undefined && !ALLOWED_RUNTIMES.has(entry.runtime)) {
+      errors.push(
+        `Plugin ${entry.id} declares unknown runtime: ${entry.runtime}`,
+      );
+    }
+
     for (const host of entry.networkAllow) {
       if (!isSafeOutboundHost(host)) {
         errors.push(
@@ -213,6 +228,10 @@ export function verifyRegistryCatalog(
     ) {
       errors.push(
         `Active entry ${entry.id} must declare immutable https:// manifestUrl and bundleUrl.`,
+      );
+    } else if (!entry.bundleUrl.endsWith(".kvpkg")) {
+      errors.push(
+        `Active entry ${entry.id} bundleUrl must reference a unified .kvpkg archive: ${entry.bundleUrl}`,
       );
     }
 

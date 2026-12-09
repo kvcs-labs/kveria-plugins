@@ -2,7 +2,7 @@
 
 > Incubation repository (`v0.0.1`) in [Kveria](https://github.com/kvcs-labs/kveria) (`kvcs-labs/kveria-plugins`).
 
-Official optional plugins, SHA-256 pinned plugin registry, automated capability-escalation PR triage, and Cloudflare R2 catalog distribution for the Kveria workbench.
+Official optional plugins, SHA-256 pinned unified `.kvpkg` (`tar.gz`) plugin registry, automated capability-escalation PR triage, and Cloudflare R2 catalog distribution (`https://plugins.kveria.com`) for the Kveria workbench.
 
 ## Overview
 
@@ -20,19 +20,19 @@ This repository hosts:
 On pushes to `main` touching `registry/` or `plugins/` (and via manual `workflow_dispatch`), `.github/workflows/publish-catalog-r2.yml`:
 
 1. Validates `registry/catalog.v1.json`, `registry/revoked.json`, and `templates/plugin-starter/manifest.json` in strict mode.
-2. Emits deterministic distribution artifacts into `dist/r2/`, including `catalog.v1.json`, `revoked.json`, and their `.sha256` digests.
-3. Publishes artifacts to Cloudflare R2 via `wrangler` when `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` secrets are configured (cleanly skipping with a workflow notice during private `v0.0.1` incubation when credentials are absent).
+2. Emits deterministic distribution artifacts into `dist/r2/`, including `catalog.v1.json`, `revoked.json`, their `.sha256` digests, and any staged `.kvpkg` bundles under `dist/bundles/`.
+3. Publishes artifacts to Cloudflare R2 (`https://plugins.kveria.com`) via S3-compatible sync when R2 secrets are configured (cleanly skipping with a workflow notice during private `v0.0.1` incubation when credentials are absent). Private and air-gapped teams can mirror the exact same static directory structure onto any internal HTTP/object store.
 
 ## PR Submission Rules
 
 Every pull request modifying `registry/` is automatically evaluated by `.github/workflows/verify-registry-pr.yml`:
 
 1. **Canonical IDs**: Plugin identifiers must use `owner.name` lowercase alphanumeric/hyphen syntax (for example, `official.mixu-narrative`).
-2. **Immutable Pinning**: Active entries must reference `https://` immutable release URLs (no mutable branch archives or `http://`) and declare 64-character lowercase hex `bundle_sha256` and `manifest_sha256` digests.
-3. **SPDX Licensing**: Every entry must declare a valid SPDX license identifier or expression.
+2. **Immutable `.kvpkg` Pinning**: Active entries must reference immutable `https://` URLs ending with `.kvpkg` (no mutable branch archives or `http://`) and declare 64-character lowercase hex `bundle_sha256` and `manifest_sha256` digests aligned with in-archive `CHECKSUMS.sha256`.
+3. **SPDX or Proprietary Licensing**: Every entry must declare a valid SPDX license identifier/expression (or `"PROPRIETARY"` for closed-source boundary plugins under Kveria's GPL-3.0 Section 7 Plugin Exception).
 4. **Capability-Escalation Gate**:
-   - Version and checksum bumps that do not expand `capabilities`, `networkAllow`, `kind`, or `trustLevel` classify as `safe-update-auto-merge`.
-   - Expanding `capabilities`, adding `networkAllow` hosts, or changing `kind` classifies as `capability-escalation-review` and applies the `capability-escalation` label for manual security review.
+   - Version and checksum bumps that do not expand `capabilities`, `networkAllow`, `kind`, `runtime`, or `trustLevel` classify as `safe-update-auto-merge`.
+   - Expanding `capabilities`, adding `networkAllow` hosts, or changing `kind`, `runtime`, or `trustLevel` classifies as `capability-escalation-review` and applies the `capability-escalation` label for manual security review.
    - New plugins or transitions from `planned` to `active` classify as `new-plugin-review`.
 5. **Zero Host Paths or Secrets**: Registry metadata, schemas, templates, and logs must never contain local filesystem paths or credentials.
 
