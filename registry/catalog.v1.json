@@ -17,7 +17,7 @@
       "manifestUrl": "https://plugins.kveria.com/manifests/official.custom-openai-compatible-provider/0.0.1/manifest.json",
       "bundleUrl": "https://plugins.kveria.com/bundles/official.custom-openai-compatible-provider/0.0.1/official.custom-openai-compatible-provider-0.0.1.kvpkg",
       "manifest_sha256": "55d075293f2faf47cec36194e9804e48631e8c19a76f5da188cf5399c502769b",
-      "bundle_sha256": "55d075293f2faf47cec36194e9804e48631e8c19a76f5da188cf5399c502769b"
+      "bundle_sha256": "f38a7f3a0d752fcd85dcbae143b5e8e5023241c9f2221a26c785ae519e8249cc"
     },
     {
       "id": "official.markdown-vault-ingestor",
@@ -34,7 +34,7 @@
       "manifestUrl": "https://plugins.kveria.com/manifests/official.markdown-vault-ingestor/0.0.1/manifest.json",
       "bundleUrl": "https://plugins.kveria.com/bundles/official.markdown-vault-ingestor/0.0.1/official.markdown-vault-ingestor-0.0.1.kvpkg",
       "manifest_sha256": "c70ca8e7c38b51732aa505db34958aaba485957d39521421793d66f290b6f102",
-      "bundle_sha256": "c70ca8e7c38b51732aa505db34958aaba485957d39521421793d66f290b6f102"
+      "bundle_sha256": "62abd16c124a7915057b7fce240779030af06efd75605197037969f574494c09"
     },
     {
       "id": "official.mixu-narrative",

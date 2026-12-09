@@ -35,6 +35,12 @@ jobs:
         run: bun test
       - name: Verify registry SHA-256 pins
         run: bun run scripts/verify-registry.ts
+      - name: Pack deterministic .kvpkg bundles and verify checksums
+        run: |
+          set -euo pipefail
+          bun run scripts/pack-kvpkg.ts
+          cmp -s registry/CHECKSUMS.sha256 dist/bundles/CHECKSUMS.sha256
+          (cd dist/bundles && sha256sum -c CHECKSUMS.sha256)
 
   actionlint:
     name: Actionlint

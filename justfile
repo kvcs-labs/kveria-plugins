@@ -34,6 +34,9 @@ test: deps
 verify: deps
     bun run scripts/verify-registry.ts
 
+pack: deps
+    bun run scripts/pack-kvpkg.ts
+
 lint-ci:
     actionlint -color=false
 
