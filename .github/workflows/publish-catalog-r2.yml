@@ -21,19 +21,20 @@ jobs:
         with:
           bun-version: canary
       - run: bun install --frozen-lockfile
+      - run: bun run scripts/pack-kvpkg.ts
       - run: bun run scripts/verify-registry.ts
       - name: Build deterministic R2 bundle
         run: |
           set -euo pipefail
-          mkdir -p dist/r2
+          mkdir -p dist/r2/bundles
           cp registry/catalog.v1.json dist/r2/catalog.v1.json
           cp registry/revoked.json dist/r2/revoked.json
           sha256sum dist/r2/catalog.v1.json > dist/r2/catalog.v1.json.sha256
           sha256sum dist/r2/revoked.json > dist/r2/revoked.json.sha256
-          if [ -d dist/bundles ]; then
-            mkdir -p dist/r2/bundles
-            (cd dist && find bundles -type f -name '*.kvpkg' -exec cp --parents {} r2/ \;)
-          fi
+          cp registry/CHECKSUMS.sha256 dist/r2/bundles/CHECKSUMS.sha256
+          (cd dist && find bundles -type f -name '*.kvpkg' -exec cp --parents {} r2/ \;)
+          cmp -s registry/CHECKSUMS.sha256 dist/bundles/CHECKSUMS.sha256
+          (cd dist/r2/bundles && sha256sum -c CHECKSUMS.sha256)
       - name: Upload R2 bundle to Cloudflare R2 (when configured)
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -41,7 +42,7 @@ jobs:
           R2_BUCKET: ${{ vars.R2_PLUGINS_BUCKET }}
           R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
         run: |
-          if [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${R2_BUCKET:-}" ] || [ -z "${R2_ENDPOINT:-}" ]; then
+          if [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ] || [ -z "${R2_BUCKET:-}" ] || [ -z "${R2_ENDPOINT:-}" ]; then
             echo "::notice::R2 credentials/vars not configured; skipping live R2 sync during incubation."
             exit 0
           fi
