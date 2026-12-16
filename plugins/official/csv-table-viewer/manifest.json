@@ -1,0 +1,25 @@
+{
+  "id": "official.csv-table-viewer",
+  "name": "CSV Table Viewer",
+  "version": "0.0.1",
+  "kind": "workbench-panel",
+  "runtime": "js-utility",
+  "entryPoint": "src/index.ts",
+  "minKveriaVersion": "0.0.1",
+  "license": "MIT",
+  "capabilities": ["ui:panel", "vault:read"],
+  "networkAllow": [],
+  "contributes": {
+    "fileViewers": [
+      {
+        "id": "csv-table",
+        "label": "CSV Table Viewer",
+        "extensions": [".csv", ".tsv"],
+        "mediaTypes": ["text/csv", "text/tab-separated-values"],
+        "panelKind": "file-viewer",
+        "readOnly": true,
+        "method": "viewer.render"
+      }
+    ]
+  }
+}

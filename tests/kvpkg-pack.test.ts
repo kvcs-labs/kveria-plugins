@@ -83,7 +83,7 @@ describe("Deterministic .kvpkg Bundling & Pinning Verification", () => {
       (entry) =>
         entry.status === "active" && entry.localManifestPath !== undefined,
     );
-    expect(activeEntries.length).toBe(2);
+    expect(activeEntries.length).toBe(4);
 
     for (const entry of activeEntries) {
       const pluginDir = dirname(
@@ -248,11 +248,16 @@ describe("Deterministic .kvpkg Bundling & Pinning Verification", () => {
     });
     expect(packed.checksumsText).toBe(realChecksumsText);
     expect(packed.bundles.map((bundle) => bundle.relativePath)).toEqual([
+      formatBundleRelativePath("official.csv-table-viewer", "0.0.1"),
       formatBundleRelativePath(
         "official.custom-openai-compatible-provider",
         "0.0.1",
       ),
       formatBundleRelativePath("official.markdown-vault-ingestor", "0.0.1"),
+      formatBundleRelativePath(
+        "official.subtitle-transcript-ingestor",
+        "0.0.1",
+      ),
     ]);
   });
 });

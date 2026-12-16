@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-09T00:00:00.000Z",
+  "generatedAt": "2026-12-16T00:00:00.000Z",
   "plugins": [
     {
       "id": "official.custom-openai-compatible-provider",
@@ -35,6 +35,40 @@
       "bundleUrl": "https://plugins.kveria.com/bundles/official.markdown-vault-ingestor/0.0.1/official.markdown-vault-ingestor-0.0.1.kvpkg",
       "manifest_sha256": "c70ca8e7c38b51732aa505db34958aaba485957d39521421793d66f290b6f102",
       "bundle_sha256": "62abd16c124a7915057b7fce240779030af06efd75605197037969f574494c09"
+    },
+    {
+      "id": "official.csv-table-viewer",
+      "name": "CSV Table Viewer",
+      "version": "0.0.1",
+      "kind": "workbench-panel",
+      "runtime": "js-utility",
+      "status": "active",
+      "trustLevel": "official",
+      "license": "MIT",
+      "capabilities": ["ui:panel", "vault:read"],
+      "networkAllow": [],
+      "localManifestPath": "plugins/official/csv-table-viewer/manifest.json",
+      "manifestUrl": "https://plugins.kveria.com/manifests/official.csv-table-viewer/0.0.1/manifest.json",
+      "bundleUrl": "https://plugins.kveria.com/bundles/official.csv-table-viewer/0.0.1/official.csv-table-viewer-0.0.1.kvpkg",
+      "manifest_sha256": "28521f058d0fa365a92f484f8b6335e0d0ff63fea6a6be348982601e88b05dd3",
+      "bundle_sha256": "dc41d204bc281f658796555836466d4f673890026074974c8d3e77db14b8216a"
+    },
+    {
+      "id": "official.subtitle-transcript-ingestor",
+      "name": "Subtitle Transcript Ingestor",
+      "version": "0.0.1",
+      "kind": "ingestor",
+      "runtime": "js-utility",
+      "status": "active",
+      "trustLevel": "official",
+      "license": "MIT",
+      "capabilities": ["vault:read"],
+      "networkAllow": [],
+      "localManifestPath": "plugins/official/subtitle-transcript-ingestor/manifest.json",
+      "manifestUrl": "https://plugins.kveria.com/manifests/official.subtitle-transcript-ingestor/0.0.1/manifest.json",
+      "bundleUrl": "https://plugins.kveria.com/bundles/official.subtitle-transcript-ingestor/0.0.1/official.subtitle-transcript-ingestor-0.0.1.kvpkg",
+      "manifest_sha256": "fca519f95b955e515535b80bd0da967ba6699aa99d06e80d12554c1c1925d063",
+      "bundle_sha256": "b1fecf9b5702994dec012a868c309843d7543d9524cfdd2615bf22a0cd0478c7"
     },
     {
       "id": "official.mixu-narrative",

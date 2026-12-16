@@ -27,6 +27,173 @@ describe("Plugin Registry Verification & Official Reference Plugins", () => {
     expect(verifyRegistryCatalog(catalog, revoked, repoRoot)).toEqual([]);
   });
 
+  test("manifest schema documents contributes/extensions hooks and official manifests declare contributions", () => {
+    const schema = JSON.parse(
+      readFileSync(
+        resolve(repoRoot, "schemas/plugin-manifest.schema.json"),
+        "utf8",
+      ),
+    ) as {
+      readonly additionalProperties: boolean;
+      readonly required: readonly string[];
+      readonly properties: Record<string, unknown>;
+      readonly $defs: {
+        readonly pluginContributes: {
+          readonly properties: Record<string, unknown>;
+        };
+        readonly llmProviderContribution: {
+          readonly required: readonly string[];
+          readonly properties: {
+            readonly kind: { readonly enum: readonly string[] };
+          };
+        };
+        readonly fileViewerContribution: {
+          readonly required: readonly string[];
+          readonly properties: {
+            readonly panelKind: { readonly enum: readonly string[] };
+          };
+        };
+        readonly ingestorContribution: {
+          readonly required: readonly string[];
+        };
+        readonly toolContribution: {
+          readonly required: readonly string[];
+          readonly properties: {
+            readonly operationKind: { readonly enum: readonly string[] };
+          };
+        };
+      };
+    };
+
+    expect(schema.additionalProperties).toBe(false);
+    expect(schema.required).toEqual([
+      "id",
+      "name",
+      "version",
+      "kind",
+      "entryPoint",
+      "minKveriaVersion",
+      "license",
+      "capabilities",
+      "networkAllow",
+    ]);
+    expect(schema.properties.contributes).toEqual({
+      $ref: "#/$defs/pluginContributes",
+    });
+    expect(schema.properties.extensions).toEqual({
+      $ref: "#/$defs/pluginContributes",
+    });
+    expect(
+      Object.keys(schema.$defs.pluginContributes.properties).sort(),
+    ).toEqual(["fileViewers", "ingestors", "llmProviders", "tools"]);
+    expect(schema.$defs.llmProviderContribution.required).toEqual([
+      "id",
+      "label",
+      "models",
+    ]);
+    expect(schema.$defs.llmProviderContribution.properties.kind.enum).toEqual([
+      "local",
+      "intranet",
+      "cloud",
+    ]);
+    expect(schema.$defs.fileViewerContribution.required).toEqual([
+      "id",
+      "label",
+      "extensions",
+      "panelKind",
+    ]);
+    expect(
+      schema.$defs.fileViewerContribution.properties.panelKind.enum,
+    ).toEqual(["file-viewer", "custom-panel"]);
+    expect(schema.$defs.ingestorContribution.required).toEqual([
+      "id",
+      "extensions",
+      "mediaTypes",
+    ]);
+    expect(schema.$defs.toolContribution.required).toEqual([
+      "name",
+      "description",
+      "inputSchema",
+      "requiredCapabilities",
+    ]);
+    expect(schema.$defs.toolContribution.properties.operationKind.enum).toEqual(
+      [
+        "vault_read",
+        "vault_write",
+        "prompt_proposal",
+        "process_spawn",
+        "external_network",
+      ],
+    );
+
+    const csvManifest = JSON.parse(
+      readFileSync(
+        resolve(repoRoot, "plugins/official/csv-table-viewer/manifest.json"),
+        "utf8",
+      ),
+    ) as {
+      readonly kind: string;
+      readonly capabilities: readonly string[];
+      readonly contributes: {
+        readonly fileViewers: readonly {
+          readonly id: string;
+          readonly label: string;
+          readonly extensions: readonly string[];
+          readonly mediaTypes: readonly string[];
+          readonly panelKind: string;
+          readonly readOnly: boolean;
+          readonly method: string;
+        }[];
+      };
+    };
+    expect(csvManifest.kind).toBe("workbench-panel");
+    expect(csvManifest.capabilities).toEqual(["ui:panel", "vault:read"]);
+    expect(csvManifest.contributes.fileViewers).toEqual([
+      {
+        id: "csv-table",
+        label: "CSV Table Viewer",
+        extensions: [".csv", ".tsv"],
+        mediaTypes: ["text/csv", "text/tab-separated-values"],
+        panelKind: "file-viewer",
+        readOnly: true,
+        method: "viewer.render",
+      },
+    ]);
+
+    const subtitleManifest = JSON.parse(
+      readFileSync(
+        resolve(
+          repoRoot,
+          "plugins/official/subtitle-transcript-ingestor/manifest.json",
+        ),
+        "utf8",
+      ),
+    ) as {
+      readonly kind: string;
+      readonly capabilities: readonly string[];
+      readonly contributes: {
+        readonly ingestors: readonly {
+          readonly id: string;
+          readonly label: string;
+          readonly extensions: readonly string[];
+          readonly mediaTypes: readonly string[];
+          readonly method: string;
+        }[];
+      };
+    };
+    expect(subtitleManifest.kind).toBe("ingestor");
+    expect(subtitleManifest.capabilities).toEqual(["vault:read"]);
+    expect(subtitleManifest.contributes.ingestors).toEqual([
+      {
+        id: "subtitle-transcript",
+        label: "Subtitle Transcript Ingestor",
+        extensions: [".srt", ".vtt"],
+        mediaTypes: ["application/x-subrip", "text/vtt", "text/plain"],
+        method: "ingestor.ingest",
+      },
+    ]);
+  });
+
   test("rejects manifest SHA-256 tamper and capability wildcard violations", () => {
     const tampered: RegistryCatalog = {
       ...catalog,
