@@ -1853,6 +1853,60 @@ function projectEvidenceAnchor(
   };
 }
 
+function projectVisibleAttribution(
+  attribution: NarrativeAttribution,
+  visibleAnchors: ReadonlyMap<string, NarrativeEvidenceAnchor>,
+): NarrativeAttribution {
+  const contextAnchorId = attribution.context_anchor_id;
+  const keepContextAnchor =
+    contextAnchorId !== undefined && visibleAnchors.has(contextAnchorId);
+  return {
+    kind: attribution.kind,
+    ...(attribution.speaker_id !== undefined
+      ? { speaker_id: attribution.speaker_id }
+      : {}),
+    ...(keepContextAnchor ? { context_anchor_id: contextAnchorId } : {}),
+  };
+}
+
+function projectVisibleQualifier(
+  qualifier: NarrativeQualifier | undefined,
+  visibleEntities: ReadonlyMap<string, NarrativeEntity>,
+): NarrativeQualifier | undefined {
+  if (qualifier === undefined) {
+    return undefined;
+  }
+  const povEntityId = qualifier.pov_entity_id;
+  const keepPovEntity =
+    povEntityId !== undefined && visibleEntities.has(povEntityId);
+  const projected: NarrativeQualifier = {
+    ...(qualifier.story_time !== undefined
+      ? { story_time: qualifier.story_time }
+      : {}),
+    ...(qualifier.diegetic_layer !== undefined
+      ? { diegetic_layer: qualifier.diegetic_layer }
+      : {}),
+    ...(qualifier.hypothesis_frame !== undefined
+      ? { hypothesis_frame: qualifier.hypothesis_frame }
+      : {}),
+    ...(qualifier.loop_epoch !== undefined
+      ? { loop_epoch: qualifier.loop_epoch }
+      : {}),
+    ...(qualifier.episode_id !== undefined
+      ? { episode_id: qualifier.episode_id }
+      : {}),
+    ...(qualifier.generation_era !== undefined
+      ? { generation_era: qualifier.generation_era }
+      : {}),
+    ...(keepPovEntity ? { pov_entity_id: povEntityId } : {}),
+    ...(qualifier.storyline !== undefined
+      ? { storyline: qualifier.storyline }
+      : {}),
+    ...(qualifier.doc_id !== undefined ? { doc_id: qualifier.doc_id } : {}),
+  };
+  return Object.keys(projected).length > 0 ? projected : undefined;
+}
+
 function getProjectionItemId(item: NarrativeProjectionItem): string {
   switch (item.itemKind) {
     case "entity":
@@ -2409,6 +2463,14 @@ export function projectNarrativeGraph(
       objectEntityId !== undefined
         ? (entityDisplayNames.get(objectEntityId) ?? undefined)
         : undefined;
+    const projectedAttribution = projectVisibleAttribution(
+      assertion.attribution,
+      visibleAnchors,
+    );
+    const projectedQualifier = projectVisibleQualifier(
+      assertion.qualifier,
+      visibleEntities,
+    );
     visibleAssertions.set(assertion.assertion_id, {
       itemKind: "assertion",
       assertion_id: assertion.assertion_id,
@@ -2420,13 +2482,13 @@ export function projectNarrativeGraph(
       ...(objectDisplayName !== undefined
         ? { object_display_name: objectDisplayName }
         : {}),
-      attribution: assertion.attribution,
+      attribution: projectedAttribution,
       initial_epistemic_status: assertion.epistemic_status,
       epistemic_status: state.status,
       first_reveal: assertion.first_reveal,
       scope_id: assertion.scope_id ?? NARRATIVE_DEFAULT_SCOPE_ID,
-      ...(assertion.qualifier !== undefined
-        ? { qualifier: assertion.qualifier }
+      ...(projectedQualifier !== undefined
+        ? { qualifier: projectedQualifier }
         : {}),
       evidence: projectEvidenceAnchor(anchor),
       transitions: state.transitions,

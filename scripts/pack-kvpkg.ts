@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -45,8 +46,12 @@ export interface KvpkgManifestData {
   readonly license: string;
   /** Declared capability identifiers required by the plugin. */
   readonly capabilities: readonly string[];
-  /** Optional outbound network allowlist for `network:outbound` plugins. */
-  readonly networkAllow?: readonly string[];
+  /** Outbound host allowlist rules (required, may be empty). */
+  readonly networkAllow: readonly string[];
+  /** Optional structured extension contributions declared by the plugin. */
+  readonly contributes?: Readonly<Record<string, unknown>>;
+  /** Optional backwards-compatible alias of `contributes`. */
+  readonly extensions?: Readonly<Record<string, unknown>>;
 }
 
 /** Deterministic `.kvpkg` packing result compatible with `@kveria/core`. */
@@ -81,6 +86,8 @@ export interface PackedBundleRecord {
   readonly byteLength: number;
   /** Ordered archive entries inside the `.kvpkg` tar stream. */
   readonly entryPaths: readonly string[];
+  /** Effective merged contribution descriptors declared by the manifest. */
+  readonly contributions: Readonly<Record<string, readonly unknown[]>>;
 }
 
 /** Aggregate result emitted by `packActiveRegistryBundles`. */
@@ -91,14 +98,55 @@ export interface PackRegistryResult {
   readonly checksumsText: string;
 }
 
+/** Options controlling deterministic Cloudflare R2 catalog staging. */
+export interface StageR2Options {
+  /** Optional output directory override (defaults to `<repoRoot>/dist/r2`). */
+  readonly outputDir?: string;
+  /** Optional directory containing packed `.kvpkg` bundles (defaults to `<repoRoot>/dist/bundles`). */
+  readonly bundlesDir?: string;
+  /** Optional in-memory catalog override for testing advertised URL validation. */
+  readonly catalog?: RegistryCatalog;
+  /** Optional raw `revoked.json` text override. */
+  readonly revokedJson?: string;
+  /** Optional raw `CHECKSUMS.sha256` text override. */
+  readonly checksumsText?: string;
+}
+
+/** Metadata describing one emitted file inside the staged R2 tree. */
+export interface StagedR2File {
+  /** POSIX path relative to the staged R2 root. */
+  readonly relativePath: string;
+  /** Lowercase SHA-256 hex digest of the emitted file bytes. */
+  readonly sha256: string;
+  /** Emitted byte length. */
+  readonly byteLength: number;
+}
+
+/** Result emitted by `stageR2Distribution`. */
+export interface StageR2Result {
+  /** Absolute path of the staged R2 distribution root. */
+  readonly outputDir: string;
+  /** Sorted emitted files inside the staged R2 tree (including checksum sidecars). */
+  readonly stagedFiles: readonly StagedR2File[];
+  /** SHA-256 digest of staged `catalog.v1.json`. */
+  readonly catalogSha256: string;
+  /** SHA-256 digest of staged `revoked.json`. */
+  readonly revokedSha256: string;
+}
+
 const TAR_BLOCK_SIZE = 512;
 const MAX_USTAR_NAME_BYTES = 100;
 const MAX_USTAR_PREFIX_BYTES = 155;
 const MANIFEST_PATH = "manifest.json";
 const CHECKSUMS_PATH = "CHECKSUMS.sha256";
 
-const PLUGIN_ID_RE = /^[a-z0-9]+(\.[a-z0-9-]+){1,5}$/;
+const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9-]{0,38}\.[a-z0-9][a-z0-9-]{0,62}$/;
 const SEMVER_RE = /^\d+\.\d+\.\d+(-[a-z0-9.-]+)?$/;
+const LICENSE_CHAR_RE = /^[A-Za-z0-9.\-+() ]+$/;
+const SPDX_ID_RE = /^[A-Za-z0-9][A-Za-z0-9.-]*\+?$/;
+const SPDX_OPERATORS = new Set(["AND", "OR", "WITH"]);
+const CONTRIBUTION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+const FILE_EXTENSION_RE = /^\.[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$/;
 const WINDOWS_DRIVE_PREFIX_RE = /^[a-zA-Z]:/;
 const BUNDLE_CHECKSUM_LINE_RE = /^([a-f0-9]{64}) {2}(.+)$/;
 
@@ -109,6 +157,14 @@ const VALID_KINDS = new Set([
   "workbench-panel",
 ]);
 const VALID_RUNTIMES = new Set(["js-utility", "wasm", "sidecar", "remote"]);
+const VALID_PLATFORMS = new Set([
+  "linux-x64",
+  "linux-arm64",
+  "darwin-x64",
+  "darwin-arm64",
+  "win32-x64",
+  "win32-arm64",
+]);
 const VALID_CAPABILITIES = new Set([
   "vault:read",
   "vault:write",
@@ -119,6 +175,42 @@ const VALID_CAPABILITIES = new Set([
   "ui:panel",
   "process:spawn",
 ]);
+const VALID_PANEL_KINDS = new Set(["file-viewer", "custom-panel"]);
+const VALID_PROVIDER_DEPLOY_KINDS = new Set(["local", "intranet", "cloud"]);
+const VALID_TOOL_OPERATION_KINDS = new Set([
+  "vault_read",
+  "vault_write",
+  "prompt_proposal",
+  "process_spawn",
+  "external_network",
+]);
+const ALLOWED_MANIFEST_KEYS = new Set([
+  "id",
+  "name",
+  "version",
+  "kind",
+  "runtime",
+  "platforms",
+  "entryPoint",
+  "minKveriaVersion",
+  "license",
+  "capabilities",
+  "networkAllow",
+  "contributes",
+  "extensions",
+]);
+const ALLOWED_CONTRIBUTES_KEYS = new Set([
+  "llmProviders",
+  "fileViewers",
+  "ingestors",
+  "tools",
+]);
+const FORBIDDEN_OBJECT_KEYS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+const CANONICAL_PLUGIN_ORIGIN = "https://plugins.kveria.com";
 
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder("utf-8", { fatal: true });
@@ -352,7 +444,610 @@ export function encodePosixTar(entries: readonly TarEntryInput[]): Uint8Array {
   return output;
 }
 
-function parseAndValidateManifest(
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasForbiddenObjectKeys(value: unknown, depth = 0): boolean {
+  if (depth > 12) {
+    return true;
+  }
+  if (value === null || typeof value !== "object") {
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => hasForbiddenObjectKeys(item, depth + 1));
+  }
+  for (const [key, child] of Object.entries(value)) {
+    if (FORBIDDEN_OBJECT_KEYS.has(key)) {
+      return true;
+    }
+    if (hasForbiddenObjectKeys(child, depth + 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isNonBlankString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isValidSpdxLicense(license: string): boolean {
+  if (!LICENSE_CHAR_RE.test(license)) {
+    return false;
+  }
+  const trimmed = license.trim();
+  if (trimmed.length === 0) {
+    return false;
+  }
+  if (trimmed === "PROPRIETARY") {
+    return true;
+  }
+  if (/\(\s*\)/.test(trimmed)) {
+    return false;
+  }
+  const tokens = trimmed
+    .replaceAll("(", " ( ")
+    .replaceAll(")", " ) ")
+    .trim()
+    .split(/\s+/);
+  let parenDepth = 0;
+  let expectOperand = true;
+  for (const token of tokens) {
+    if (expectOperand) {
+      if (token === "(") {
+        parenDepth += 1;
+        continue;
+      }
+      if (
+        token === ")" ||
+        SPDX_OPERATORS.has(token) ||
+        !SPDX_ID_RE.test(token)
+      ) {
+        return false;
+      }
+      expectOperand = false;
+      continue;
+    }
+    if (token === ")") {
+      parenDepth -= 1;
+      if (parenDepth < 0) {
+        return false;
+      }
+      continue;
+    }
+    if (SPDX_OPERATORS.has(token)) {
+      expectOperand = true;
+      continue;
+    }
+    return false;
+  }
+  return parenDepth === 0 && !expectOperand;
+}
+
+/**
+ * Validates a single outbound `networkAllow` host rule (bare public hostname
+ * with optional port; rejects URLs, wildcards, whitespace, private, and
+ * loopback literals).
+ *
+ * Time Complexity: O(L), where L is `hostRule.length`.
+ * Space Complexity: O(L).
+ *
+ * @param hostRule Candidate host-rule string from a manifest or catalog.
+ * @returns `true` when the rule is safe and canonical.
+ */
+export function isSafeOutboundHost(hostRule: string): boolean {
+  if (
+    hostRule.length === 0 ||
+    hostRule.includes("://") ||
+    hostRule.includes("*") ||
+    /\s/.test(hostRule)
+  ) {
+    return false;
+  }
+  const colonParts = hostRule.split(":");
+  if (colonParts.length > 2) {
+    return false;
+  }
+  const hostPart = colonParts[0] ?? "";
+  const portStr = colonParts[1];
+  if (portStr !== undefined) {
+    if (!/^\d{1,5}$/.test(portStr)) {
+      return false;
+    }
+    const port = Number.parseInt(portStr, 10);
+    if (port < 1 || port > 65_535) {
+      return false;
+    }
+  }
+  const lowerHost = hostPart.toLowerCase();
+  if (
+    lowerHost === "localhost" ||
+    /^127\./.test(lowerHost) ||
+    /^10\./.test(lowerHost) ||
+    /^192\.168\./.test(lowerHost) ||
+    /^169\.254\./.test(lowerHost) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(lowerHost) ||
+    lowerHost === "0.0.0.0" ||
+    lowerHost === "::1"
+  ) {
+    return false;
+  }
+  return /^(?=.{1,253}$)([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)(\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/.test(
+    hostPart,
+  );
+}
+
+function validateContributesField(
+  raw: unknown,
+  fieldName: "contributes" | "extensions",
+  declaredCapabilities: ReadonlySet<string>,
+  seenContributionIds: Readonly<Record<string, Set<string>>>,
+  errors: string[],
+): void {
+  if (raw === undefined) {
+    return;
+  }
+  if (!isPlainRecord(raw)) {
+    errors.push(`${fieldName} must be a plain object when present.`);
+    return;
+  }
+  for (const key of Object.keys(raw)) {
+    if (!ALLOWED_CONTRIBUTES_KEYS.has(key)) {
+      errors.push(`${fieldName} contains unknown property: ${key}`);
+    }
+  }
+
+  const validateExtensionList = (
+    value: unknown,
+    label: string,
+    requireNonEmpty: boolean,
+  ): readonly string[] => {
+    if (!Array.isArray(value)) {
+      errors.push(`${label} must be an array of file extensions.`);
+      return [];
+    }
+    if (requireNonEmpty && value.length === 0) {
+      errors.push(`${label} must declare at least one file extension.`);
+    }
+    const seen = new Set<string>();
+    const valid: string[] = [];
+    for (const rawExt of value) {
+      if (typeof rawExt !== "string" || !FILE_EXTENSION_RE.test(rawExt)) {
+        errors.push(
+          `${label} contains invalid file extension: ${String(rawExt)}`,
+        );
+        continue;
+      }
+      const lower = rawExt.toLowerCase();
+      if (seen.has(lower)) {
+        errors.push(`${label} contains duplicate extension: ${lower}`);
+        continue;
+      }
+      seen.add(lower);
+      valid.push(rawExt);
+    }
+    return valid;
+  };
+
+  const validateMediaTypes = (
+    value: unknown,
+    label: string,
+  ): readonly string[] => {
+    if (!Array.isArray(value)) {
+      errors.push(`${label} must be an array of media type strings.`);
+      return [];
+    }
+    const valid: string[] = [];
+    for (const mediaType of value) {
+      if (!isNonBlankString(mediaType)) {
+        errors.push(`${label} entries must be non-empty strings.`);
+        continue;
+      }
+      valid.push(mediaType);
+    }
+    return valid;
+  };
+
+  const validateIndexedObject = (
+    item: unknown,
+    label: string,
+    allowedKeys: ReadonlySet<string>,
+  ): Record<string, unknown> | undefined => {
+    if (!isPlainRecord(item)) {
+      errors.push(`${label} entries must be plain objects.`);
+      return undefined;
+    }
+    for (const key of Object.keys(item)) {
+      if (!allowedKeys.has(key)) {
+        errors.push(`${label} contains unknown property: ${key}`);
+      }
+    }
+    return item;
+  };
+
+  const validateContributionId = (
+    category: string,
+    idValue: unknown,
+    label: string,
+    seen: Set<string>,
+  ): string | undefined => {
+    if (typeof idValue !== "string" || !CONTRIBUTION_ID_RE.test(idValue)) {
+      errors.push(
+        `Invalid ${fieldName}.${category} id: ${typeof idValue === "string" ? idValue : typeof idValue}`,
+      );
+      return undefined;
+    }
+    if (seen.has(idValue)) {
+      errors.push(`Duplicate ${fieldName}.${category} id: ${idValue}`);
+      return idValue;
+    }
+    seen.add(idValue);
+    if (seenContributionIds[category]?.has(idValue)) {
+      errors.push(
+        `Duplicate ${category} id "${idValue}" across contributes and extensions.`,
+      );
+    }
+    seenContributionIds[category]?.add(idValue);
+    return idValue;
+  };
+
+  if (raw.llmProviders !== undefined) {
+    const rawProviders = raw.llmProviders;
+    if (!Array.isArray(rawProviders)) {
+      errors.push(`${fieldName}.llmProviders must be an array.`);
+    } else {
+      const seen = new Set<string>();
+      for (const item of rawProviders) {
+        const label = `${fieldName}.llmProviders`;
+        const provider = validateIndexedObject(
+          item,
+          label,
+          new Set([
+            "id",
+            "label",
+            "models",
+            "capabilities",
+            "featureFlags",
+            "kind",
+            "baseUrl",
+            "method",
+          ]),
+        );
+        if (provider === undefined) {
+          continue;
+        }
+        const providerId = validateContributionId(
+          "llmProviders",
+          provider.id,
+          label,
+          seen,
+        );
+        const safeId = providerId ?? "unknown";
+        if (!isNonBlankString(provider.label)) {
+          errors.push(`${label} "${safeId}" label must be non-empty.`);
+        }
+        if (
+          !Array.isArray(provider.models) ||
+          provider.models.length === 0 ||
+          provider.models.some((model) => !isNonBlankString(model))
+        ) {
+          errors.push(
+            `${label} "${safeId}" must declare at least one non-empty model.`,
+          );
+        }
+        if (
+          provider.capabilities !== undefined &&
+          (typeof provider.capabilities !== "number" ||
+            !Number.isFinite(provider.capabilities))
+        ) {
+          errors.push(
+            `${label} "${safeId}" capabilities must be a finite number.`,
+          );
+        }
+        if (provider.featureFlags !== undefined) {
+          if (!isPlainRecord(provider.featureFlags)) {
+            errors.push(
+              `${label} "${safeId}" featureFlags must be a plain object.`,
+            );
+          } else {
+            for (const [flag, flagValue] of Object.entries(
+              provider.featureFlags,
+            )) {
+              if (
+                !new Set([
+                  "streaming",
+                  "toolCalling",
+                  "structuredJson",
+                  "embeddings",
+                  "rerank",
+                  "vision",
+                ]).has(flag)
+              ) {
+                errors.push(
+                  `${label} "${safeId}" featureFlags contains unknown property: ${flag}`,
+                );
+              } else if (typeof flagValue !== "boolean") {
+                errors.push(
+                  `${label} "${safeId}" featureFlags.${flag} must be a boolean.`,
+                );
+              }
+            }
+          }
+        }
+        if (
+          provider.kind !== undefined &&
+          (typeof provider.kind !== "string" ||
+            !VALID_PROVIDER_DEPLOY_KINDS.has(provider.kind))
+        ) {
+          errors.push(
+            `Unsupported ${label} kind "${typeof provider.kind === "string" ? provider.kind : typeof provider.kind}" for "${safeId}".`,
+          );
+        }
+        if (
+          provider.baseUrl !== undefined &&
+          (typeof provider.baseUrl !== "string" ||
+            provider.baseUrl.length === 0)
+        ) {
+          errors.push(
+            `${label} "${safeId}" baseUrl must be a non-empty string.`,
+          );
+        }
+        if (
+          provider.method !== undefined &&
+          (typeof provider.method !== "string" || provider.method.length === 0)
+        ) {
+          errors.push(
+            `${label} "${safeId}" method must be a non-empty string.`,
+          );
+        }
+      }
+    }
+  }
+
+  if (raw.fileViewers !== undefined) {
+    const rawViewers = raw.fileViewers;
+    if (!Array.isArray(rawViewers)) {
+      errors.push(`${fieldName}.fileViewers must be an array.`);
+    } else {
+      const seen = new Set<string>();
+      for (const item of rawViewers) {
+        const label = `${fieldName}.fileViewers`;
+        const viewer = validateIndexedObject(
+          item,
+          label,
+          new Set([
+            "id",
+            "label",
+            "extensions",
+            "mediaTypes",
+            "panelKind",
+            "readOnly",
+            "method",
+          ]),
+        );
+        if (viewer === undefined) {
+          continue;
+        }
+        const viewerId = validateContributionId(
+          "fileViewers",
+          viewer.id,
+          label,
+          seen,
+        );
+        const safeId = viewerId ?? "unknown";
+        if (!isNonBlankString(viewer.label)) {
+          errors.push(`${label} "${safeId}" label must be non-empty.`);
+        }
+        validateExtensionList(
+          viewer.extensions,
+          `${label}["${safeId}"].extensions`,
+          true,
+        );
+        if (viewer.mediaTypes !== undefined) {
+          validateMediaTypes(
+            viewer.mediaTypes,
+            `${label}["${safeId}"].mediaTypes`,
+          );
+        }
+        if (
+          typeof viewer.panelKind !== "string" ||
+          !VALID_PANEL_KINDS.has(viewer.panelKind)
+        ) {
+          errors.push(
+            `Unsupported ${label} panelKind "${typeof viewer.panelKind === "string" ? viewer.panelKind : typeof viewer.panelKind}" for "${safeId}".`,
+          );
+        }
+        if (
+          viewer.readOnly !== undefined &&
+          typeof viewer.readOnly !== "boolean"
+        ) {
+          errors.push(`${label} "${safeId}" readOnly must be a boolean.`);
+        }
+        if (
+          viewer.method !== undefined &&
+          (typeof viewer.method !== "string" || viewer.method.length === 0)
+        ) {
+          errors.push(
+            `${label} "${safeId}" method must be a non-empty string.`,
+          );
+        }
+      }
+    }
+  }
+
+  if (raw.ingestors !== undefined) {
+    const rawIngestors = raw.ingestors;
+    if (!Array.isArray(rawIngestors)) {
+      errors.push(`${fieldName}.ingestors must be an array.`);
+    } else {
+      const seen = new Set<string>();
+      for (const item of rawIngestors) {
+        const label = `${fieldName}.ingestors`;
+        const ingestor = validateIndexedObject(
+          item,
+          label,
+          new Set(["id", "label", "extensions", "mediaTypes", "method"]),
+        );
+        if (ingestor === undefined) {
+          continue;
+        }
+        const ingestorId = validateContributionId(
+          "ingestors",
+          ingestor.id,
+          label,
+          seen,
+        );
+        const safeId = ingestorId ?? "unknown";
+        if (ingestor.label !== undefined && !isNonBlankString(ingestor.label)) {
+          errors.push(`${label} "${safeId}" label must be non-empty.`);
+        }
+        const extensions =
+          ingestor.extensions === undefined
+            ? []
+            : validateExtensionList(
+                ingestor.extensions,
+                `${label}["${safeId}"].extensions`,
+                false,
+              );
+        if (ingestor.extensions === undefined) {
+          errors.push(`${label} "${safeId}" extensions is required.`);
+        }
+        const mediaTypes =
+          ingestor.mediaTypes === undefined
+            ? []
+            : validateMediaTypes(
+                ingestor.mediaTypes,
+                `${label}["${safeId}"].mediaTypes`,
+              );
+        if (ingestor.mediaTypes === undefined) {
+          errors.push(`${label} "${safeId}" mediaTypes is required.`);
+        }
+        if (extensions.length === 0 && mediaTypes.length === 0) {
+          errors.push(
+            `${label} "${safeId}" must declare at least one extension or mediaType.`,
+          );
+        }
+        if (
+          ingestor.method !== undefined &&
+          (typeof ingestor.method !== "string" || ingestor.method.length === 0)
+        ) {
+          errors.push(
+            `${label} "${safeId}" method must be a non-empty string.`,
+          );
+        }
+      }
+    }
+  }
+
+  if (raw.tools !== undefined) {
+    const rawTools = raw.tools;
+    if (!Array.isArray(rawTools)) {
+      errors.push(`${fieldName}.tools must be an array.`);
+    } else {
+      const seen = new Set<string>();
+      for (const item of rawTools) {
+        const label = `${fieldName}.tools`;
+        const tool = validateIndexedObject(
+          item,
+          label,
+          new Set([
+            "name",
+            "description",
+            "inputSchema",
+            "requiredCapabilities",
+            "operationKind",
+            "requiresApproval",
+            "method",
+          ]),
+        );
+        if (tool === undefined) {
+          continue;
+        }
+        const toolName = validateContributionId(
+          "tools",
+          tool.name,
+          label,
+          seen,
+        );
+        const safeName = toolName ?? "unknown";
+        if (!isNonBlankString(tool.description)) {
+          errors.push(`${label} "${safeName}" description must be non-empty.`);
+        }
+        if (!isPlainRecord(tool.inputSchema)) {
+          errors.push(
+            `${label} "${safeName}" inputSchema must be a plain object.`,
+          );
+        }
+        if (!Array.isArray(tool.requiredCapabilities)) {
+          errors.push(
+            `${label} "${safeName}" requiredCapabilities must be an array.`,
+          );
+        } else {
+          const seenRequired = new Set<string>();
+          for (const cap of tool.requiredCapabilities) {
+            if (typeof cap !== "string" || !VALID_CAPABILITIES.has(cap)) {
+              errors.push(
+                `Unknown capability "${typeof cap === "string" ? cap : typeof cap}" in ${label} "${safeName}".`,
+              );
+            } else if (seenRequired.has(cap)) {
+              errors.push(
+                `Duplicate capability "${cap}" in ${label} "${safeName}" requiredCapabilities.`,
+              );
+            } else {
+              seenRequired.add(cap);
+              if (!declaredCapabilities.has(cap)) {
+                errors.push(
+                  `${label} "${safeName}" requires undeclared capability "${cap}" missing from manifest.capabilities.`,
+                );
+              }
+            }
+          }
+        }
+        if (
+          tool.operationKind !== undefined &&
+          (typeof tool.operationKind !== "string" ||
+            !VALID_TOOL_OPERATION_KINDS.has(tool.operationKind))
+        ) {
+          errors.push(
+            `Unsupported ${label} operationKind "${typeof tool.operationKind === "string" ? tool.operationKind : typeof tool.operationKind}" for "${safeName}".`,
+          );
+        }
+        if (
+          tool.requiresApproval !== undefined &&
+          typeof tool.requiresApproval !== "boolean"
+        ) {
+          errors.push(
+            `${label} "${safeName}" requiresApproval must be a boolean.`,
+          );
+        }
+        if (
+          tool.method !== undefined &&
+          (typeof tool.method !== "string" || tool.method.length === 0)
+        ) {
+          errors.push(
+            `${label} "${safeName}" method must be a non-empty string.`,
+          );
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Parses and strictly validates a `manifest.json` payload against the
+ * registry manifest schema (unknown keys, required `networkAllow`, SPDX
+ * license, host rules, runtime invariants, and `contributes`/`extensions`).
+ *
+ * Time Complexity: O(M + C), where M is manifest size and C is contributions.
+ * Space Complexity: O(M + C).
+ *
+ * @param manifestBytes Raw UTF-8 bytes of `manifest.json`.
+ * @returns Validated manifest object preserving declared fields.
+ * @throws {Error} If JSON parsing, schema constraints, or semantic invariants fail.
+ */
+export function parseAndValidateKvpkgManifest(
   manifestBytes: Uint8Array,
 ): KvpkgManifestData {
   let rawJson: string;
@@ -372,17 +1067,25 @@ function parseAndValidateManifest(
     });
   }
 
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+  if (!isPlainRecord(parsed)) {
     throw new Error("manifest.json must be a JSON object.");
   }
 
-  const record = parsed as Record<string, unknown>;
+  const record = parsed;
   const errors: string[] = [];
+  if (hasForbiddenObjectKeys(record)) {
+    errors.push("manifest.json contains forbidden prototype key.");
+  }
+  for (const key of Object.keys(record)) {
+    if (!ALLOWED_MANIFEST_KEYS.has(key)) {
+      errors.push(`manifest.json contains unknown property: ${key}`);
+    }
+  }
 
   if (typeof record.id !== "string" || !PLUGIN_ID_RE.test(record.id)) {
     errors.push(`Invalid reverse-DNS plugin id: ${String(record.id)}`);
   }
-  if (typeof record.name !== "string" || record.name.trim().length === 0) {
+  if (!isNonBlankString(record.name)) {
     errors.push("Plugin name must be a non-empty string.");
   }
   if (typeof record.version !== "string" || !SEMVER_RE.test(record.version)) {
@@ -405,8 +1108,21 @@ function parseAndValidateManifest(
     errors.push(`Unsupported plugin runtime: ${String(record.runtime)}`);
   }
 
-  if (record.platforms !== undefined && !isStringArray(record.platforms)) {
-    errors.push("platforms must be an array of strings when present.");
+  if (record.platforms !== undefined) {
+    if (!isStringArray(record.platforms)) {
+      errors.push("platforms must be an array of strings when present.");
+    } else {
+      const seenPlatforms = new Set<string>();
+      for (const platform of record.platforms) {
+        if (!VALID_PLATFORMS.has(platform)) {
+          errors.push(`Unsupported plugin platform target: ${platform}`);
+        } else if (seenPlatforms.has(platform)) {
+          errors.push(`Duplicate plugin platform target: ${platform}`);
+        } else {
+          seenPlatforms.add(platform);
+        }
+      }
+    }
   }
 
   if (typeof record.entryPoint !== "string") {
@@ -420,72 +1136,110 @@ function parseAndValidateManifest(
     }
   }
 
-  if (
-    typeof record.license !== "string" ||
-    record.license.trim().length === 0
-  ) {
+  if (typeof record.license !== "string") {
     errors.push("license must be a non-empty string.");
+  } else if (!isValidSpdxLicense(record.license)) {
+    errors.push(
+      `License must be "PROPRIETARY" or a valid SPDX expression: ${record.license}`,
+    );
   }
 
+  const declaredCapabilities = new Set<string>();
   if (!isStringArray(record.capabilities)) {
     errors.push("capabilities must be an array of capability strings.");
   } else {
-    const seenCaps = new Set<string>();
     for (const cap of record.capabilities) {
       if (!VALID_CAPABILITIES.has(cap)) {
         errors.push(`Unknown capability declared: ${cap}`);
-      } else if (seenCaps.has(cap)) {
+      } else if (declaredCapabilities.has(cap)) {
         errors.push(`Duplicate capability declared: ${cap}`);
       } else {
-        seenCaps.add(cap);
+        declaredCapabilities.add(cap);
       }
     }
+  }
 
-    if (runtime === "sidecar" && !seenCaps.has("process:spawn")) {
-      errors.push(
-        'Sidecar runtime plugins must declare the "process:spawn" capability.',
-      );
-    }
-    if (seenCaps.has("process:spawn") && runtime !== "sidecar") {
-      const runtimeLabel =
-        typeof runtime === "string" ? runtime : typeof runtime;
-      errors.push(
-        `Capability "process:spawn" is only permitted for "sidecar" runtime plugins (got "${runtimeLabel}").`,
-      );
-    }
-    if (runtime === "remote") {
-      if (!seenCaps.has("network:outbound")) {
-        errors.push(
-          'Remote runtime plugins must declare the "network:outbound" capability.',
-        );
-      }
-      if (
-        !isStringArray(record.networkAllow) ||
-        record.networkAllow.length === 0
-      ) {
-        errors.push(
-          "Remote runtime plugins must specify a non-empty networkAllow allowlist.",
-        );
+  if (record.networkAllow === undefined) {
+    errors.push(
+      "networkAllow is required and must be an array of host rules (use [] when no outbound access is needed).",
+    );
+  } else if (!isStringArray(record.networkAllow)) {
+    errors.push("networkAllow must be an array of host rule strings.");
+  } else {
+    const seenHosts = new Set<string>();
+    for (const host of record.networkAllow) {
+      if (!isSafeOutboundHost(host)) {
+        errors.push(`Invalid networkAllow host rule: ${host}`);
+      } else if (seenHosts.has(host)) {
+        errors.push(`Duplicate networkAllow host rule: ${host}`);
+      } else {
+        seenHosts.add(host);
       }
     }
     if (
-      record.networkAllow !== undefined &&
-      (!isStringArray(record.networkAllow) ||
-        (record.networkAllow.length > 0 && !seenCaps.has("network:outbound")))
+      record.networkAllow.length > 0 &&
+      !declaredCapabilities.has("network:outbound")
     ) {
       errors.push(
-        'networkAllow must be a string array and requires the "network:outbound" capability.',
+        'networkAllow entries require declaring the "network:outbound" capability.',
       );
     }
   }
+
+  if (runtime === "sidecar" && !declaredCapabilities.has("process:spawn")) {
+    errors.push(
+      'Sidecar runtime plugins must declare the "process:spawn" capability.',
+    );
+  }
+  if (declaredCapabilities.has("process:spawn") && runtime !== "sidecar") {
+    const runtimeLabel = typeof runtime === "string" ? runtime : typeof runtime;
+    errors.push(
+      `Capability "process:spawn" is only permitted for "sidecar" runtime plugins (got "${runtimeLabel}").`,
+    );
+  }
+  if (runtime === "remote") {
+    if (!declaredCapabilities.has("network:outbound")) {
+      errors.push(
+        'Remote runtime plugins must declare the "network:outbound" capability.',
+      );
+    }
+    if (
+      !isStringArray(record.networkAllow) ||
+      record.networkAllow.length === 0
+    ) {
+      errors.push(
+        "Remote runtime plugins must specify a non-empty networkAllow allowlist.",
+      );
+    }
+  }
+
+  const seenContributionIds: Record<string, Set<string>> = {
+    llmProviders: new Set<string>(),
+    fileViewers: new Set<string>(),
+    ingestors: new Set<string>(),
+    tools: new Set<string>(),
+  };
+  validateContributesField(
+    record.contributes,
+    "contributes",
+    declaredCapabilities,
+    seenContributionIds,
+    errors,
+  );
+  validateContributesField(
+    record.extensions,
+    "extensions",
+    declaredCapabilities,
+    seenContributionIds,
+    errors,
+  );
 
   if (errors.length > 0) {
     throw new Error(errors.join(" "));
   }
 
-  return parsed as KvpkgManifestData;
+  return parsed as unknown as KvpkgManifestData;
 }
-
 function entrySortRank(path: string): number {
   if (path === MANIFEST_PATH) {
     return 0;
@@ -557,7 +1311,7 @@ export function packKvpkgFromEntries(
     throw new Error("Plugin package is missing required manifest.json.");
   }
 
-  const manifest = parseAndValidateManifest(manifestEntry.data);
+  const manifest = parseAndValidateKvpkgManifest(manifestEntry.data);
   const normalizedEntryPoint = validateTarEntryPath(manifest.entryPoint);
   if (!seenPaths.has(normalizedEntryPoint)) {
     throw new Error(
@@ -684,6 +1438,82 @@ export function formatBundleRelativePath(id: string, version: string): string {
 }
 
 /**
+ * Computes the canonical relative path for a plugin manifest release under
+ * the R2 distribution root.
+ *
+ * @param id Reverse-DNS plugin identifier.
+ * @param version Semantic version string.
+ * @returns Relative path `<id>/<version>/manifest.json`.
+ */
+export function formatManifestRelativePath(
+  id: string,
+  version: string,
+): string {
+  return `${id}/${version}/manifest.json`;
+}
+
+/**
+ * Formats the canonical immutable HTTPS manifest URL for a plugin release.
+ *
+ * @param id Reverse-DNS plugin identifier.
+ * @param version Semantic version string.
+ * @returns Canonical `https://plugins.kveria.com/manifests/.../manifest.json` URL.
+ */
+export function formatCanonicalManifestUrl(
+  id: string,
+  version: string,
+): string {
+  return `${CANONICAL_PLUGIN_ORIGIN}/manifests/${formatManifestRelativePath(id, version)}`;
+}
+
+/**
+ * Formats the canonical immutable HTTPS `.kvpkg` bundle URL for a plugin release.
+ *
+ * @param id Reverse-DNS plugin identifier.
+ * @param version Semantic version string.
+ * @returns Canonical `https://plugins.kveria.com/bundles/.../*.kvpkg` URL.
+ */
+export function formatCanonicalBundleUrl(id: string, version: string): string {
+  return `${CANONICAL_PLUGIN_ORIGIN}/bundles/${formatBundleRelativePath(id, version)}`;
+}
+
+/**
+ * Merges a manifest's optional `contributes` and legacy `extensions` sections
+ * into a deterministic descriptor keyed by non-empty contribution arrays.
+ *
+ * Time Complexity: O(C), where C is total contribution items.
+ * Space Complexity: O(C).
+ *
+ * @param manifest Validated manifest with optional contribution fields.
+ * @returns Effective contribution map containing only non-empty categories.
+ */
+export function resolveManifestContributions(
+  manifest: Pick<KvpkgManifestData, "contributes" | "extensions">,
+): Readonly<Record<string, readonly unknown[]>> {
+  const resolved: Record<string, readonly unknown[]> = {};
+  for (const key of [
+    "llmProviders",
+    "fileViewers",
+    "ingestors",
+    "tools",
+  ] as const) {
+    const primary = manifest.contributes?.[key];
+    const legacy = manifest.extensions?.[key];
+    const primaryList: readonly unknown[] = Array.isArray(primary)
+      ? (primary as readonly unknown[])
+      : [];
+    const legacyList: readonly unknown[] = Array.isArray(legacy)
+      ? (legacy as readonly unknown[])
+      : [];
+    const merged = [...primaryList, ...legacyList];
+    if (merged.length > 0) {
+      resolved[key] = merged;
+    }
+  }
+  return resolved;
+}
+
+/**
  * Formats deterministic `sha256sum`-compatible lines sorted lexically by `relativePath`.
  *
  * @param records Bundle checksum records to format.
@@ -798,6 +1628,7 @@ export function packActiveRegistryBundles(
       bundleSha256: packed.bundleSha256,
       byteLength: packed.bundleBytes.length,
       entryPaths: packed.entryPaths,
+      contributions: resolveManifestContributions(packed.manifest),
     };
     packedById.set(entry.id, record);
     records.push(record);
@@ -829,6 +1660,7 @@ export function packActiveRegistryBundles(
           ...entry,
           manifest_sha256: packed.manifestSha256,
           bundle_sha256: packed.bundleSha256,
+          contributions: packed.contributions,
         };
       }),
     };
@@ -850,9 +1682,206 @@ export function packActiveRegistryBundles(
   };
 }
 
+/**
+ * Stages the deterministic Cloudflare R2 catalog tree under `dist/r2/`,
+ * emitting `catalog.v1.json`, `revoked.json`, basename-verifiable
+ * `.sha256` sidecars, `bundles/CHECKSUMS.sha256`, packed `.kvpkg` bundles,
+ * and `manifests/<id>/<version>/manifest.json` for active entries. Every
+ * advertised URL must resolve to an emitted file inside the staged tree.
+ *
+ * Time Complexity: O(P + B), where P is active plugin count and B is total bytes.
+ * Space Complexity: O(B).
+ *
+ * @param repoRoot Repository root containing `registry/`, `plugins/`, and packed bundles.
+ * @param options Optional overrides for output directory, bundle source, and fixtures.
+ * @returns Sorted staged file metadata and emitted catalog/revocation digests.
+ * @throws {Error} If a bundle is missing, hashes mismatch, or an advertised URL is non-canonical/unmapped.
+ */
+export function stageR2Distribution(
+  repoRoot: string,
+  options?: StageR2Options,
+): StageR2Result {
+  const catalogPath = resolve(repoRoot, "registry/catalog.v1.json");
+  let catalog: RegistryCatalog;
+  let catalogText: string;
+  if (options?.catalog !== undefined) {
+    catalog = options.catalog;
+    catalogText = `${JSON.stringify(catalog, null, 2)}\n`;
+  } else {
+    catalogText = readFileSync(catalogPath, "utf8");
+    catalog = JSON.parse(catalogText) as RegistryCatalog;
+  }
+  const revokedText =
+    options?.revokedJson ??
+    readFileSync(resolve(repoRoot, "registry/revoked.json"), "utf8");
+  const checksumsText =
+    options?.checksumsText ??
+    readFileSync(resolve(repoRoot, "registry/CHECKSUMS.sha256"), "utf8");
+  const outputDir = options?.outputDir ?? resolve(repoRoot, "dist/r2");
+  const bundlesDir = options?.bundlesDir ?? resolve(repoRoot, "dist/bundles");
+
+  const emitted = new Map<string, Uint8Array>();
+  emitted.set("catalog.v1.json", TEXT_ENCODER.encode(catalogText));
+  emitted.set("revoked.json", TEXT_ENCODER.encode(revokedText));
+
+  const activeEntries = catalog.plugins.filter(
+    (entry) => entry.status === "active",
+  );
+  for (const entry of activeEntries) {
+    if (entry.localManifestPath === undefined) {
+      throw new Error(
+        `Active entry ${entry.id} is missing localManifestPath required for R2 manifest staging.`,
+      );
+    }
+    const manifestAbsPath = resolve(repoRoot, entry.localManifestPath);
+    if (!existsSync(manifestAbsPath)) {
+      throw new Error(
+        `Missing manifest for R2 staging: ${entry.localManifestPath}`,
+      );
+    }
+    const manifestBytes = new Uint8Array(readFileSync(manifestAbsPath));
+    const actualManifestSha = sha256Hex(manifestBytes);
+    if (
+      entry.manifest_sha256 !== undefined &&
+      actualManifestSha !== entry.manifest_sha256
+    ) {
+      throw new Error(
+        `Manifest SHA-256 mismatch during R2 staging for ${entry.id}: expected ${entry.manifest_sha256}, got ${actualManifestSha}`,
+      );
+    }
+    emitted.set(
+      `manifests/${formatManifestRelativePath(entry.id, entry.version)}`,
+      manifestBytes,
+    );
+
+    const bundleRelativePath = formatBundleRelativePath(
+      entry.id,
+      entry.version,
+    );
+    const bundleAbsPath = resolve(bundlesDir, bundleRelativePath);
+    if (!existsSync(bundleAbsPath)) {
+      throw new Error(
+        `Missing packed bundle for R2 staging: ${bundleRelativePath} (run pack-kvpkg.ts first).`,
+      );
+    }
+    const bundleBytes = new Uint8Array(readFileSync(bundleAbsPath));
+    const actualBundleSha = sha256Hex(bundleBytes);
+    if (
+      entry.bundle_sha256 !== undefined &&
+      actualBundleSha !== entry.bundle_sha256
+    ) {
+      throw new Error(
+        `Bundle SHA-256 mismatch during R2 staging for ${entry.id}: expected ${entry.bundle_sha256}, got ${actualBundleSha}`,
+      );
+    }
+    emitted.set(`bundles/${bundleRelativePath}`, bundleBytes);
+  }
+
+  emitted.set("bundles/CHECKSUMS.sha256", TEXT_ENCODER.encode(checksumsText));
+  const checksumMap = parseBundleChecksums(checksumsText);
+  for (const [bundleRelPath, expectedSha] of checksumMap) {
+    const bundleBytes = emitted.get(`bundles/${bundleRelPath}`);
+    if (bundleBytes === undefined) {
+      throw new Error(
+        `CHECKSUMS.sha256 references missing staged bundle: ${bundleRelPath}`,
+      );
+    }
+    const actualSha = sha256Hex(bundleBytes);
+    if (actualSha !== expectedSha) {
+      throw new Error(
+        `Staged bundle CHECKSUMS.sha256 mismatch for ${bundleRelPath}: expected ${expectedSha}, got ${actualSha}`,
+      );
+    }
+  }
+  for (const entry of activeEntries) {
+    const bundleRelativePath = formatBundleRelativePath(
+      entry.id,
+      entry.version,
+    );
+    if (!checksumMap.has(bundleRelativePath)) {
+      throw new Error(
+        `Missing staged bundle checksum for ${bundleRelativePath}.`,
+      );
+    }
+  }
+
+  for (const entry of catalog.plugins) {
+    if (entry.manifestUrl !== undefined) {
+      const expectedManifestUrl = formatCanonicalManifestUrl(
+        entry.id,
+        entry.version,
+      );
+      if (entry.manifestUrl !== expectedManifestUrl) {
+        throw new Error(
+          `Advertised manifestUrl for ${entry.id} must be canonical ${expectedManifestUrl}: ${entry.manifestUrl}`,
+        );
+      }
+      const manifestRelPath = `manifests/${formatManifestRelativePath(entry.id, entry.version)}`;
+      if (!emitted.has(manifestRelPath)) {
+        throw new Error(
+          `Advertised manifestUrl for ${entry.id} does not map to an emitted file: ${entry.manifestUrl}`,
+        );
+      }
+    }
+    if (entry.bundleUrl !== undefined) {
+      const expectedBundleUrl = formatCanonicalBundleUrl(
+        entry.id,
+        entry.version,
+      );
+      if (entry.bundleUrl !== expectedBundleUrl) {
+        throw new Error(
+          `Advertised bundleUrl for ${entry.id} must be canonical ${expectedBundleUrl}: ${entry.bundleUrl}`,
+        );
+      }
+      const bundleRelPath = `bundles/${formatBundleRelativePath(entry.id, entry.version)}`;
+      if (!emitted.has(bundleRelPath)) {
+        throw new Error(
+          `Advertised bundleUrl for ${entry.id} does not map to an emitted file: ${entry.bundleUrl}`,
+        );
+      }
+    }
+  }
+
+  const catalogBytes = emitted.get("catalog.v1.json") ?? new Uint8Array();
+  const revokedBytes = emitted.get("revoked.json") ?? new Uint8Array();
+  const catalogSha256 = sha256Hex(catalogBytes);
+  const revokedSha256 = sha256Hex(revokedBytes);
+  emitted.set(
+    "catalog.v1.json.sha256",
+    TEXT_ENCODER.encode(`${catalogSha256}  catalog.v1.json\n`),
+  );
+  emitted.set(
+    "revoked.json.sha256",
+    TEXT_ENCODER.encode(`${revokedSha256}  revoked.json\n`),
+  );
+
+  rmSync(outputDir, { recursive: true, force: true });
+  mkdirSync(outputDir, { recursive: true });
+  const stagedFiles: StagedR2File[] = [];
+  for (const relativePath of [...emitted.keys()].sort(compareLexical)) {
+    const bytes = emitted.get(relativePath) ?? new Uint8Array();
+    const absolutePath = resolve(outputDir, relativePath);
+    mkdirSync(dirname(absolutePath), { recursive: true });
+    writeFileSync(absolutePath, bytes);
+    stagedFiles.push({
+      relativePath,
+      sha256: sha256Hex(bytes),
+      byteLength: bytes.length,
+    });
+  }
+
+  return {
+    outputDir,
+    stagedFiles,
+    catalogSha256,
+    revokedSha256,
+  };
+}
+
 if (import.meta.main) {
   const repoRoot = resolve(import.meta.dir, "..");
   const writeCatalog = process.argv.includes("--write-catalog");
+  const stageR2 = process.argv.includes("--stage-r2");
   const result = packActiveRegistryBundles(repoRoot, {
     writeDist: true,
     writeCatalog,
@@ -865,6 +1894,12 @@ if (import.meta.main) {
   if (writeCatalog) {
     console.log(
       "Updated registry/catalog.v1.json and registry/CHECKSUMS.sha256.",
+    );
+  }
+  if (stageR2) {
+    const staged = stageR2Distribution(repoRoot);
+    console.log(
+      `Staged ${staged.stagedFiles.length} R2 distribution files under ${staged.outputDir}.`,
     );
   }
 }

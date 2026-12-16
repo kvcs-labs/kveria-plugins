@@ -1,5 +1,6 @@
-import { resolve } from "node:path";
-import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { describe, expect, test } from "bun:test";
 import {
   classifyCapabilityDiff,
@@ -352,43 +353,289 @@ describe("Plugin Registry Verification & Official Reference Plugins", () => {
     expect(classifyCapabilityDiff(catalog, runtimeChanged)).toBe(
       "capability-escalation-review",
     );
+    const hostAdded: RegistryCatalog = {
+      ...catalog,
+      plugins: catalog.plugins.map((entry) =>
+        entry.id === "official.custom-openai-compatible-provider"
+          ? { ...entry, networkAllow: ["api.openai.com", "example.com"] }
+          : entry,
+      ),
+    };
+    expect(classifyCapabilityDiff(catalog, hostAdded)).toBe(
+      "capability-escalation-review",
+    );
+    const newPlugin: RegistryCatalog = {
+      ...catalog,
+      plugins: [
+        ...catalog.plugins,
+        {
+          ...(catalog.plugins[0] ?? {
+            id: "official.placeholder",
+            name: "Placeholder",
+            version: "0.0.1",
+            kind: "ingestor",
+            status: "active",
+            trustLevel: "official",
+            license: "MIT",
+            capabilities: [],
+            networkAllow: [],
+          }),
+          id: "official.new-plugin",
+        },
+      ],
+    };
+    expect(classifyCapabilityDiff(catalog, newPlugin)).toBe(
+      "new-plugin-review",
+    );
     expect(classifyCapabilityDiff(catalog, catalog)).toBe(
       "safe-update-auto-merge",
     );
   });
 
-  test("rejects non-.kvpkg bundleUrl and accepts process:spawn sidecar declarations", () => {
-    const nonKvpkg: RegistryCatalog = {
+  test("rejects non-canonical bundle/manifest URLs and cross-checks security-sensitive parity", () => {
+    const mutateEntry = (
+      id: string,
+      mutate: (
+        entry: RegistryCatalog["plugins"][number],
+      ) => RegistryCatalog["plugins"][number],
+    ): RegistryCatalog => ({
       ...catalog,
       plugins: catalog.plugins.map((entry) =>
-        entry.id === "official.markdown-vault-ingestor"
-          ? {
-              ...entry,
-              bundleUrl:
-                "https://plugins.kveria.com/bundles/official.markdown-vault-ingestor/0.0.1/bundle.tar.gz",
-            }
-          : entry,
+        entry.id === id ? mutate(entry) : entry,
       ),
-    };
+    });
+    const errorsFor = (mutated: RegistryCatalog) =>
+      verifyRegistryCatalog(mutated, revoked, repoRoot);
+
+    const nonKvpkg = mutateEntry(
+      "official.markdown-vault-ingestor",
+      (entry) => ({
+        ...entry,
+        bundleUrl:
+          "https://plugins.kveria.com/bundles/official.markdown-vault-ingestor/0.0.1/bundle.tar.gz",
+      }),
+    );
+    expect(errorsFor(nonKvpkg).some((e) => e.includes(".kvpkg"))).toBe(true);
+
+    const noncanonicalManifestHost = mutateEntry(
+      "official.markdown-vault-ingestor",
+      (entry) => ({
+        ...entry,
+        manifestUrl:
+          "https://evil.example/manifests/official.markdown-vault-ingestor/0.0.1/manifest.json",
+      }),
+    );
     expect(
-      verifyRegistryCatalog(nonKvpkg, revoked, repoRoot).some((e) =>
-        e.includes(".kvpkg"),
+      errorsFor(noncanonicalManifestHost).some((e) =>
+        e.includes("manifestUrl must use canonical"),
       ),
     ).toBe(true);
 
-    const validSidecar: RegistryCatalog = {
-      ...catalog,
-      plugins: catalog.plugins.map((entry) =>
-        entry.id === "official.markdown-vault-ingestor"
-          ? {
-              ...entry,
-              runtime: "sidecar",
-              capabilities: ["vault:read", "process:spawn"],
-            }
-          : entry,
+    const noncanonicalBundlePath = mutateEntry(
+      "official.markdown-vault-ingestor",
+      (entry) => ({
+        ...entry,
+        bundleUrl:
+          "https://plugins.kveria.com/bundles/other/0.0.1/official.markdown-vault-ingestor-0.0.1.kvpkg",
+      }),
+    );
+    expect(
+      errorsFor(noncanonicalBundlePath).some((e) =>
+        e.includes("bundleUrl must use canonical"),
       ),
-    };
-    expect(verifyRegistryCatalog(validSidecar, revoked, repoRoot)).toEqual([]);
+    ).toBe(true);
+
+    expect(
+      errorsFor(
+        mutateEntry("official.markdown-vault-ingestor", (entry) => ({
+          ...entry,
+          capabilities: ["vault:read", "network:outbound"],
+        })),
+      ).some((e) => e.includes("capabilities mismatch")),
+    ).toBe(true);
+    expect(
+      errorsFor(
+        mutateEntry("official.markdown-vault-ingestor", (entry) => ({
+          ...entry,
+          networkAllow: ["api.openai.com"],
+        })),
+      ).some((e) => e.includes("networkAllow mismatch")),
+    ).toBe(true);
+    expect(
+      errorsFor(
+        mutateEntry("official.markdown-vault-ingestor", (entry) => ({
+          ...entry,
+          kind: "retriever",
+        })),
+      ).some((e) => e.includes("kind mismatch")),
+    ).toBe(true);
+    expect(
+      errorsFor(
+        mutateEntry("official.markdown-vault-ingestor", (entry) => ({
+          ...entry,
+          runtime: "wasm",
+        })),
+      ).some((e) => e.includes("runtime mismatch")),
+    ).toBe(true);
+    expect(
+      errorsFor(
+        mutateEntry("official.markdown-vault-ingestor", (entry) => ({
+          ...entry,
+          license: "Apache-2.0",
+        })),
+      ).some((e) => e.includes("license mismatch")),
+    ).toBe(true);
+    expect(
+      errorsFor(
+        mutateEntry("official.markdown-vault-ingestor", (entry) => ({
+          ...entry,
+          platforms: ["linux-x64"],
+        })),
+      ).some((e) => e.includes("platforms mismatch")),
+    ).toBe(true);
+    expect(
+      errorsFor(
+        mutateEntry("official.mixu-narrative", (entry) => {
+          const contributions = entry.contributions as {
+            readonly tools: readonly Record<string, unknown>[];
+          };
+          return {
+            ...entry,
+            contributions: {
+              ...entry.contributions,
+              tools: [
+                {
+                  ...contributions.tools[0],
+                  operationKind: "external_network",
+                },
+              ],
+            },
+          };
+        }),
+      ).some((e) => e.includes("contributions mismatch")),
+    ).toBe(true);
+    expect(
+      errorsFor({
+        ...catalog,
+        plugins: catalog.plugins.map((entry) =>
+          entry.id === "official.markdown-vault-ingestor"
+            ? ({ ...entry, unexpectedField: true } as typeof entry)
+            : entry,
+        ),
+      }).some((e) => e.includes("unknown property")),
+    ).toBe(true);
+  });
+
+  test("runs deterministic CLI diff classification with exit codes and classification file", () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "kveria-diff-"));
+    try {
+      const basePath = join(tempDir, "base.json");
+      const headEscalationPath = join(tempDir, "head-escalation.json");
+      const headNewPluginPath = join(tempDir, "head-new-plugin.json");
+      const classificationFile = join(tempDir, "classification.txt");
+      writeFileSync(basePath, JSON.stringify(catalog), "utf8");
+      const escalated: RegistryCatalog = {
+        ...catalog,
+        plugins: catalog.plugins.map((entry) =>
+          entry.id === "official.markdown-vault-ingestor"
+            ? {
+                ...entry,
+                capabilities: ["vault:read", "network:outbound"],
+              }
+            : entry,
+        ),
+      };
+      writeFileSync(headEscalationPath, JSON.stringify(escalated), "utf8");
+      const newPlugin: RegistryCatalog = {
+        ...catalog,
+        plugins: [
+          ...catalog.plugins,
+          {
+            ...(catalog.plugins[0] ?? {
+              id: "official.placeholder",
+              name: "Placeholder",
+              version: "0.0.1",
+              kind: "ingestor",
+              status: "active",
+              trustLevel: "official",
+              license: "MIT",
+              capabilities: [],
+              networkAllow: [],
+            }),
+            id: "official.brand-new-plugin",
+          },
+        ],
+      };
+      writeFileSync(headNewPluginPath, JSON.stringify(newPlugin), "utf8");
+      const scriptPath = resolve(repoRoot, "scripts/verify-registry.ts");
+
+      const safeRun = Bun.spawnSync({
+        cmd: [
+          process.execPath,
+          "run",
+          scriptPath,
+          "--diff",
+          "--base-catalog",
+          basePath,
+          "--head-catalog",
+          resolve(repoRoot, "registry/catalog.v1.json"),
+        ],
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(safeRun.exitCode).toBe(0);
+      expect(new TextDecoder().decode(safeRun.stdout)).toContain(
+        "safe-update-auto-merge",
+      );
+
+      const escalationRun = Bun.spawnSync({
+        cmd: [
+          process.execPath,
+          "run",
+          scriptPath,
+          "--diff",
+          "--base-catalog",
+          basePath,
+          "--head-catalog",
+          headEscalationPath,
+          "--classification-file",
+          classificationFile,
+        ],
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(escalationRun.exitCode).toBe(2);
+      expect(new TextDecoder().decode(escalationRun.stdout)).toContain(
+        "capability-escalation-review",
+      );
+      expect(new TextDecoder().decode(escalationRun.stderr)).toContain(
+        "capability-escalation",
+      );
+      expect(readFileSync(classificationFile, "utf8")).toBe(
+        "capability-escalation-review\n",
+      );
+
+      const newPluginRun = Bun.spawnSync({
+        cmd: [
+          process.execPath,
+          "run",
+          scriptPath,
+          "--diff",
+          "--base-catalog",
+          basePath,
+          "--head-catalog",
+          headNewPluginPath,
+        ],
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(newPluginRun.exitCode).toBe(3);
+      expect(new TextDecoder().decode(newPluginRun.stdout)).toContain(
+        "new-plugin-review",
+      );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 
   test("executes starter, markdown ingestor, and scoped provider plugins cleanly", async () => {

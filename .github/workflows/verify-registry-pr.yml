@@ -24,4 +24,64 @@ jobs:
         with:
           bun-version: canary
       - run: bun install --frozen-lockfile
-      - run: bun run scripts/verify-registry.ts
+      - name: Verify registry pins and manifest parity
+        run: bun run scripts/verify-registry.ts
+      - name: Fetch base catalog from PR base commit
+        run: |
+          set -euo pipefail
+          git show "${{ github.event.pull_request.base.sha }}:registry/catalog.v1.json" > "${RUNNER_TEMP}/base-catalog.v1.json"
+      - name: Classify registry capability diff
+        id: registry-diff
+        shell: bash
+        run: |
+          set -uo pipefail
+          classification_file="${RUNNER_TEMP}/registry-classification.txt"
+          diff_log="${RUNNER_TEMP}/registry-diff.log"
+          rm -f "${classification_file}"
+          bun run scripts/verify-registry.ts --diff \
+            --base-catalog "${RUNNER_TEMP}/base-catalog.v1.json" \
+            --head-catalog registry/catalog.v1.json \
+            --classification-file "${classification_file}" >"${diff_log}" 2>&1
+          status=$?
+          cat "${diff_log}"
+          classification="error"
+          if [ -f "${classification_file}" ]; then
+            classification="$(cat "${classification_file}")"
+          fi
+          echo "classification=${classification}" >> "${GITHUB_OUTPUT}"
+          echo "exit_code=${status}" >> "${GITHUB_OUTPUT}"
+      - name: Apply deterministic review label
+        if: steps.registry-diff.outputs.classification != 'safe-update-auto-merge' && steps.registry-diff.outputs.classification != 'error'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          classification="${{ steps.registry-diff.outputs.classification }}"
+          pr_number="${{ github.event.pull_request.number }}"
+          case "${classification}" in
+            capability-escalation-review)
+              label="capability-escalation"
+              color="B60205"
+              description="Requires capability escalation security review"
+              ;;
+            new-plugin-review)
+              label="new-plugin-review"
+              color="D93F0B"
+              description="Requires new plugin onboarding security review"
+              ;;
+            *)
+              echo "Unknown registry classification: ${classification}" >&2
+              exit 1
+              ;;
+          esac
+          gh label create "${label}" --color "${color}" --description "${description}" --force >/dev/null 2>&1 || true
+          gh pr edit "${pr_number}" --add-label "${label}"
+      - name: Enforce registry review gate
+        if: steps.registry-diff.outputs.exit_code != '0'
+        shell: bash
+        run: |
+          classification="${{ steps.registry-diff.outputs.classification }}"
+          echo "::error::Registry diff requires manual review: classification=${classification} (exit code ${{ steps.registry-diff.outputs.exit_code }})."
+          echo "Expanding capabilities, networkAllow, kind, runtime, trustLevel, contributions, or onboarding a new plugin requires explicit security review." >&2
+          exit 1

@@ -79,6 +79,29 @@
           "bundle_sha256": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
+          },
+          "contributions": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Effective merged manifest contributes/extensions arrays mirrored for registry approval parity.",
+            "properties": {
+              "llmProviders": {
+                "type": "array",
+                "items": { "type": "object" }
+              },
+              "fileViewers": {
+                "type": "array",
+                "items": { "type": "object" }
+              },
+              "ingestors": {
+                "type": "array",
+                "items": { "type": "object" }
+              },
+              "tools": {
+                "type": "array",
+                "items": { "type": "object" }
+              }
+            }
           }
         }
       }

@@ -1,10 +1,16 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import {
   formatBundleRelativePath,
+  formatCanonicalBundleUrl,
+  formatCanonicalManifestUrl,
+  isSafeOutboundHost,
   packKvpkgFromDirectory,
+  parseAndValidateKvpkgManifest,
   parseBundleChecksums,
+  resolveManifestContributions,
+  type KvpkgManifestData,
 } from "./pack-kvpkg.ts";
 
 /** Registry entry contract stored inside `registry/catalog.v1.json`. */
@@ -25,6 +31,7 @@ export interface RegistryPluginEntry {
   readonly bundleUrl?: string;
   readonly manifest_sha256?: string;
   readonly bundle_sha256?: string;
+  readonly contributions?: Readonly<Record<string, unknown>>;
 }
 
 /** Root catalog structure for `registry/catalog.v1.json`. */
@@ -91,42 +98,155 @@ function isImmutableHttpsUrl(rawUrl: string): boolean {
   return !MUTABLE_URL_SEGMENTS.some((segment) => rawUrl.includes(segment));
 }
 
-function isSafeOutboundHost(hostRule: string): boolean {
-  if (
-    hostRule.length === 0 ||
-    hostRule.includes("://") ||
-    hostRule.includes("*") ||
-    /\s/.test(hostRule)
-  ) {
+const ALLOWED_CATALOG_ROOT_KEYS = new Set([
+  "schemaVersion",
+  "generatedAt",
+  "plugins",
+]);
+const ALLOWED_CATALOG_ENTRY_KEYS = new Set([
+  "id",
+  "name",
+  "version",
+  "kind",
+  "runtime",
+  "platforms",
+  "status",
+  "trustLevel",
+  "license",
+  "capabilities",
+  "networkAllow",
+  "localManifestPath",
+  "manifestUrl",
+  "bundleUrl",
+  "manifest_sha256",
+  "bundle_sha256",
+  "contributions",
+]);
+const CONTRIBUTION_CATEGORIES = new Set([
+  "llmProviders",
+  "fileViewers",
+  "ingestors",
+  "tools",
+]);
+
+function canonicalJsonStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJsonStringify(item)).join(",")}]`;
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  return `{${keys
+    .map(
+      (key) => `${JSON.stringify(key)}:${canonicalJsonStringify(record[key])}`,
+    )
+    .join(",")}}`;
+}
+
+function stringArraysEqualAsSets(
+  left: readonly string[],
+  right: readonly string[],
+): boolean {
+  const sortedLeft = [...left].sort();
+  const sortedRight = [...right].sort();
+  if (sortedLeft.length !== sortedRight.length) {
     return false;
   }
-  const colonIdx = hostRule.lastIndexOf(":");
-  const hostPart = colonIdx === -1 ? hostRule : hostRule.slice(0, colonIdx);
-  if (colonIdx !== -1) {
-    const portStr = hostRule.slice(colonIdx + 1);
-    if (!/^\d{1,5}$/.test(portStr)) {
-      return false;
+  return sortedLeft.every((value, index) => value === sortedRight[index]);
+}
+
+function normalizeCatalogContributions(
+  raw: unknown,
+  entryId: string,
+  errors: string[],
+): Readonly<Record<string, readonly unknown[]>> {
+  const normalized: Record<string, readonly unknown[]> = {};
+  if (raw === undefined) {
+    return normalized;
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    errors.push(`Catalog entry ${entryId} contributions must be an object.`);
+    return normalized;
+  }
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!CONTRIBUTION_CATEGORIES.has(key)) {
+      errors.push(
+        `Catalog entry ${entryId} contributions contains unknown category: ${key}`,
+      );
+      continue;
     }
-    const port = Number.parseInt(portStr, 10);
-    if (port < 1 || port > 65_535) {
-      return false;
+    if (!Array.isArray(value)) {
+      errors.push(
+        `Catalog entry ${entryId} contributions.${key} must be an array.`,
+      );
+      continue;
+    }
+    if (value.length > 0) {
+      normalized[key] = value;
     }
   }
-  if (
-    hostPart.toLowerCase() === "localhost" ||
-    /^127\./.test(hostPart) ||
-    /^10\./.test(hostPart) ||
-    /^192\.168\./.test(hostPart) ||
-    /^169\.254\./.test(hostPart) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(hostPart) ||
-    hostPart === "0.0.0.0" ||
-    hostPart === "::1"
+  return normalized;
+}
+
+function verifyManifestCatalogParity(
+  entry: RegistryPluginEntry,
+  manifest: KvpkgManifestData,
+  catalogContributions: Readonly<Record<string, readonly unknown[]>>,
+  errors: string[],
+): void {
+  if (manifest.kind !== entry.kind) {
+    errors.push(
+      `Manifest kind mismatch for ${entry.id}: catalog=${entry.kind}, manifest=${manifest.kind}`,
+    );
+  }
+  const catalogRuntime = entry.runtime ?? "js-utility";
+  const manifestRuntime = manifest.runtime ?? "js-utility";
+  if (manifestRuntime !== catalogRuntime) {
+    errors.push(
+      `Manifest runtime mismatch for ${entry.id}: catalog=${catalogRuntime}, manifest=${manifestRuntime}`,
+    );
+  }
+  if (manifest.license !== entry.license) {
+    errors.push(
+      `Manifest license mismatch for ${entry.id}: catalog=${entry.license}, manifest=${manifest.license}`,
+    );
+  }
+  if (!Array.isArray(entry.capabilities)) {
+    errors.push(`Catalog entry ${entry.id} missing capabilities array.`);
+  } else if (
+    !stringArraysEqualAsSets(manifest.capabilities, entry.capabilities)
   ) {
-    return false;
+    errors.push(
+      `Manifest capabilities mismatch for ${entry.id}: catalog=${JSON.stringify(entry.capabilities)}, manifest=${JSON.stringify(manifest.capabilities)}`,
+    );
   }
-  return /^(?=.{1,253}$)([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)(\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/.test(
-    hostPart,
-  );
+  if (!Array.isArray(entry.networkAllow)) {
+    errors.push(`Catalog entry ${entry.id} missing networkAllow array.`);
+  } else if (
+    !stringArraysEqualAsSets(manifest.networkAllow, entry.networkAllow)
+  ) {
+    errors.push(
+      `Manifest networkAllow mismatch for ${entry.id}: catalog=${JSON.stringify(entry.networkAllow)}, manifest=${JSON.stringify(manifest.networkAllow)}`,
+    );
+  }
+  const catalogPlatforms = entry.platforms ?? [];
+  const manifestPlatforms = manifest.platforms ?? [];
+  if (!stringArraysEqualAsSets(catalogPlatforms, manifestPlatforms)) {
+    errors.push(
+      `Manifest platforms mismatch for ${entry.id}: catalog=${JSON.stringify(catalogPlatforms)}, manifest=${JSON.stringify(manifestPlatforms)}`,
+    );
+  }
+  const manifestContributions = resolveManifestContributions(manifest);
+  if (
+    canonicalJsonStringify(catalogContributions) !==
+    canonicalJsonStringify(manifestContributions)
+  ) {
+    errors.push(
+      `Manifest contributions mismatch for ${entry.id}: catalog=${canonicalJsonStringify(catalogContributions)}, manifest=${canonicalJsonStringify(manifestContributions)}`,
+    );
+  }
 }
 
 /**
@@ -200,6 +320,11 @@ export function verifyRegistryCatalog(
       `Unsupported catalog schemaVersion: ${String(catalog.schemaVersion)}`,
     );
   }
+  for (const key of Object.keys(catalog)) {
+    if (!ALLOWED_CATALOG_ROOT_KEYS.has(key)) {
+      errors.push(`Catalog contains unknown root property: ${key}`);
+    }
+  }
 
   const checksumsPath = resolve(repoRoot, "registry/CHECKSUMS.sha256");
   let checksumMap: Map<string, string> | undefined;
@@ -228,6 +353,18 @@ export function verifyRegistryCatalog(
 
   const seenIds = new Set<string>();
   for (const entry of catalog.plugins) {
+    for (const key of Object.keys(entry)) {
+      if (!ALLOWED_CATALOG_ENTRY_KEYS.has(key)) {
+        errors.push(
+          `Catalog entry ${entry.id} contains unknown property: ${key}`,
+        );
+      }
+    }
+    const catalogContributions = normalizeCatalogContributions(
+      entry.contributions,
+      entry.id,
+      errors,
+    );
     if (!ID_PATTERN.test(entry.id)) {
       errors.push(`Invalid plugin id: ${entry.id}`);
     } else if (seenIds.has(entry.id)) {
@@ -288,19 +425,35 @@ export function verifyRegistryCatalog(
       continue;
     }
 
-    if (
-      entry.manifestUrl === undefined ||
-      !isImmutableHttpsUrl(entry.manifestUrl) ||
-      entry.bundleUrl === undefined ||
-      !isImmutableHttpsUrl(entry.bundleUrl)
-    ) {
+    if (entry.manifestUrl === undefined || entry.bundleUrl === undefined) {
       errors.push(
         `Active entry ${entry.id} must declare immutable https:// manifestUrl and bundleUrl.`,
       );
-    } else if (!entry.bundleUrl.endsWith(".kvpkg")) {
-      errors.push(
-        `Active entry ${entry.id} bundleUrl must reference a unified .kvpkg archive: ${entry.bundleUrl}`,
+    } else {
+      const expectedManifestUrl = formatCanonicalManifestUrl(
+        entry.id,
+        entry.version,
       );
+      const expectedBundleUrl = formatCanonicalBundleUrl(
+        entry.id,
+        entry.version,
+      );
+      if (
+        !isImmutableHttpsUrl(entry.manifestUrl) ||
+        entry.manifestUrl !== expectedManifestUrl
+      ) {
+        errors.push(
+          `Active entry ${entry.id} manifestUrl must use canonical immutable URL ${expectedManifestUrl}: ${entry.manifestUrl}`,
+        );
+      }
+      if (
+        !isImmutableHttpsUrl(entry.bundleUrl) ||
+        entry.bundleUrl !== expectedBundleUrl
+      ) {
+        errors.push(
+          `Active entry ${entry.id} bundleUrl must use canonical immutable .kvpkg URL ${expectedBundleUrl}: ${entry.bundleUrl}`,
+        );
+      }
     }
 
     if (
@@ -323,16 +476,33 @@ export function verifyRegistryCatalog(
           `Missing localManifestPath for ${entry.id}: ${entry.localManifestPath}`,
         );
       } else {
+        const manifestRawBytes = new Uint8Array(readFileSync(resolvedManifest));
         if (entry.manifest_sha256 !== undefined) {
-          const raw = readFileSync(resolvedManifest, "utf8");
           const actualSha = createHash("sha256")
-            .update(raw, "utf8")
+            .update(manifestRawBytes)
             .digest("hex");
           if (actualSha !== entry.manifest_sha256) {
             errors.push(
               `Manifest SHA-256 mismatch for ${entry.id}: expected ${entry.manifest_sha256}, got ${actualSha}`,
             );
           }
+        }
+
+        let validatedManifest: KvpkgManifestData | undefined;
+        try {
+          validatedManifest = parseAndValidateKvpkgManifest(manifestRawBytes);
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          errors.push(`Invalid manifest for ${entry.id}: ${message}`);
+        }
+        if (validatedManifest !== undefined) {
+          verifyManifestCatalogParity(
+            entry,
+            validatedManifest,
+            catalogContributions,
+            errors,
+          );
         }
 
         if (entry.status === "active") {
@@ -416,23 +586,141 @@ export function verifyRegistryCatalog(
   return errors;
 }
 
+interface RegistryCliOptions {
+  readonly diff: boolean;
+  readonly baseCatalogPath?: string;
+  readonly headCatalogPath?: string;
+  readonly classificationFile?: string;
+}
+
+function parseRegistryCliArgs(argv: readonly string[]): RegistryCliOptions {
+  let diff = false;
+  let baseCatalogPath: string | undefined;
+  let headCatalogPath: string | undefined;
+  let classificationFile: string | undefined;
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--diff") {
+      diff = true;
+      continue;
+    }
+    if (
+      arg === "--base-catalog" ||
+      arg === "--base" ||
+      arg === "--head-catalog" ||
+      arg === "--head" ||
+      arg === "--classification-file"
+    ) {
+      const value = argv[index + 1];
+      if (value === undefined || value.startsWith("--")) {
+        throw new Error(`Missing value for ${arg}`);
+      }
+      index += 1;
+      if (arg === "--base-catalog" || arg === "--base") {
+        baseCatalogPath = value;
+      } else if (arg === "--head-catalog" || arg === "--head") {
+        headCatalogPath = value;
+      } else {
+        classificationFile = value;
+      }
+      continue;
+    }
+    throw new Error(`Unknown argument: ${String(arg)}`);
+  }
+  return { diff, baseCatalogPath, headCatalogPath, classificationFile };
+}
+
+function loadCatalogForDiff(path: string): RegistryCatalog {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to read catalog ${path}: ${message}`, {
+      cause: error,
+    });
+  }
+  if (
+    typeof parsed !== "object" ||
+    parsed === null ||
+    Array.isArray(parsed) ||
+    !Array.isArray((parsed as Record<string, unknown>).plugins)
+  ) {
+    throw new Error(`Invalid catalog JSON structure: ${path}`);
+  }
+  return parsed as RegistryCatalog;
+}
+
 if (import.meta.main) {
   const repoRoot = resolve(import.meta.dir, "..");
-  const catalog = JSON.parse(
-    readFileSync(resolve(repoRoot, "registry/catalog.v1.json"), "utf8"),
-  ) as RegistryCatalog;
-  const revoked = JSON.parse(
-    readFileSync(resolve(repoRoot, "registry/revoked.json"), "utf8"),
-  ) as RevocationList;
-
-  const errors = verifyRegistryCatalog(catalog, revoked, repoRoot);
-  if (errors.length > 0) {
-    for (const err of errors) {
-      console.error(`ERROR: ${err}`);
-    }
+  let cliOptions: RegistryCliOptions;
+  try {
+    cliOptions = parseRegistryCliArgs(process.argv.slice(2));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`ERROR: ${message}`);
     process.exit(1);
   }
-  console.log(
-    `Verified ${catalog.plugins.length} registry entries cleanly with strict SHA-256 pins.`,
-  );
+
+  if (cliOptions.diff) {
+    if (cliOptions.baseCatalogPath === undefined) {
+      console.error(
+        "ERROR: --diff requires --base-catalog <path> to the base branch catalog.v1.json.",
+      );
+      process.exit(1);
+    }
+    let baseCatalog: RegistryCatalog;
+    let headCatalog: RegistryCatalog;
+    try {
+      baseCatalog = loadCatalogForDiff(cliOptions.baseCatalogPath);
+      headCatalog = loadCatalogForDiff(
+        cliOptions.headCatalogPath ??
+          resolve(repoRoot, "registry/catalog.v1.json"),
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`ERROR: ${message}`);
+      process.exit(1);
+    }
+    const classification = classifyCapabilityDiff(baseCatalog, headCatalog);
+    if (cliOptions.classificationFile !== undefined) {
+      mkdirSync(dirname(cliOptions.classificationFile), { recursive: true });
+      writeFileSync(
+        cliOptions.classificationFile,
+        `${classification}\n`,
+        "utf8",
+      );
+    }
+    console.log(`Registry diff classification: ${classification}`);
+    if (classification === "capability-escalation-review") {
+      console.error(
+        "ERROR: Capability escalation requires manual security review (capability-escalation label).",
+      );
+      process.exit(2);
+    }
+    if (classification === "new-plugin-review") {
+      console.error(
+        "ERROR: New plugin or planned-to-active activation requires manual review (new-plugin-review label).",
+      );
+      process.exit(3);
+    }
+  } else {
+    const catalog = JSON.parse(
+      readFileSync(resolve(repoRoot, "registry/catalog.v1.json"), "utf8"),
+    ) as RegistryCatalog;
+    const revoked = JSON.parse(
+      readFileSync(resolve(repoRoot, "registry/revoked.json"), "utf8"),
+    ) as RevocationList;
+
+    const errors = verifyRegistryCatalog(catalog, revoked, repoRoot);
+    if (errors.length > 0) {
+      for (const err of errors) {
+        console.error(`ERROR: ${err}`);
+      }
+      process.exit(1);
+    }
+    console.log(
+      `Verified ${catalog.plugins.length} registry entries cleanly with strict SHA-256 pins.`,
+    );
+  }
 }
