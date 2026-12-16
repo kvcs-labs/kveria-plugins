@@ -76,11 +76,16 @@
       "version": "0.1.0",
       "kind": "retriever",
       "runtime": "js-utility",
-      "status": "planned",
+      "status": "active",
       "trustLevel": "official",
       "license": "Apache-2.0",
       "capabilities": ["vault:read", "ui:panel"],
-      "networkAllow": []
+      "networkAllow": [],
+      "localManifestPath": "plugins/official/mixu-narrative/manifest.json",
+      "manifestUrl": "https://plugins.kveria.com/manifests/official.mixu-narrative/0.1.0/manifest.json",
+      "bundleUrl": "https://plugins.kveria.com/bundles/official.mixu-narrative/0.1.0/official.mixu-narrative-0.1.0.kvpkg",
+      "manifest_sha256": "601b4e592be0da782822f8faab5d269097824576b132609d33f6412d598b0b63",
+      "bundle_sha256": "e49ebba492abc21c78f86d61268fb28547c58d303e5758ec4a132386f69d4776"
     }
   ]
 }
