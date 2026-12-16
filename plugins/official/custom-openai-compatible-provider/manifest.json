@@ -8,5 +8,23 @@
   "minKveriaVersion": "0.0.1",
   "license": "MIT",
   "capabilities": ["llm:complete", "llm:embed", "network:outbound"],
-  "networkAllow": ["https://api.openai.com"]
+  "networkAllow": ["api.openai.com"],
+  "contributes": {
+    "llmProviders": [
+      {
+        "id": "openai-compatible",
+        "label": "OpenAI-Compatible Custom Provider",
+        "models": ["gpt-4o-mini"],
+        "capabilities": 7,
+        "featureFlags": {
+          "streaming": true,
+          "toolCalling": true,
+          "embeddings": true
+        },
+        "kind": "cloud",
+        "baseUrl": "https://api.openai.com/v1",
+        "method": "llm.complete"
+      }
+    ]
+  }
 }

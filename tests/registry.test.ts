@@ -8,10 +8,14 @@ import {
   type RevocationList,
 } from "../scripts/verify-registry.ts";
 import { ingestSampleSpan } from "../templates/plugin-starter/src/index.ts";
-import { ingestMarkdownSections } from "../plugins/official/markdown-vault-ingestor/src/index.ts";
+import {
+  handleMarkdownIngestorRpc,
+  ingestMarkdownSections,
+} from "../plugins/official/markdown-vault-ingestor/src/index.ts";
 import {
   OpenAiCompatibleProvider,
   PROVIDER_FEATURES,
+  completeOpenAiCompatibleRpc,
 } from "../plugins/official/custom-openai-compatible-provider/src/index.ts";
 
 describe("Plugin Registry Verification & Official Reference Plugins", () => {
@@ -192,6 +196,63 @@ describe("Plugin Registry Verification & Official Reference Plugins", () => {
         method: "ingestor.ingest",
       },
     ]);
+
+    const providerManifest = JSON.parse(
+      readFileSync(
+        resolve(
+          repoRoot,
+          "plugins/official/custom-openai-compatible-provider/manifest.json",
+        ),
+        "utf8",
+      ),
+    ) as {
+      readonly networkAllow: readonly string[];
+      readonly contributes: {
+        readonly llmProviders: readonly {
+          readonly id: string;
+          readonly models: readonly string[];
+          readonly kind: string;
+          readonly baseUrl: string;
+          readonly method: string;
+        }[];
+      };
+    };
+    expect(providerManifest.networkAllow).toEqual(["api.openai.com"]);
+    expect(providerManifest.contributes.llmProviders[0]).toMatchObject({
+      id: "openai-compatible",
+      kind: "cloud",
+      baseUrl: "https://api.openai.com/v1",
+      method: "llm.complete",
+    });
+
+    const markdownManifest = JSON.parse(
+      readFileSync(
+        resolve(
+          repoRoot,
+          "plugins/official/markdown-vault-ingestor/manifest.json",
+        ),
+        "utf8",
+      ),
+    ) as {
+      readonly contributes: {
+        readonly ingestors: readonly {
+          readonly id: string;
+          readonly label: string;
+          readonly extensions: readonly string[];
+          readonly mediaTypes: readonly string[];
+          readonly method: string;
+        }[];
+      };
+    };
+    expect(markdownManifest.contributes.ingestors).toEqual([
+      {
+        id: "markdown-sections",
+        label: "Markdown Vault Span Ingestor",
+        extensions: [".md", ".markdown"],
+        mediaTypes: ["text/markdown", "text/plain"],
+        method: "ingestor.ingest",
+      },
+    ]);
   });
 
   test("rejects manifest SHA-256 tamper and capability wildcard violations", () => {
@@ -293,5 +354,43 @@ describe("Plugin Registry Verification & Official Reference Plugins", () => {
     );
     await provider.complete("gpt-5", "ping", new AbortController().signal);
     expect(keyRefSeen).toBe("vault-secret-1");
+
+    // Worker RPC handlers match declared contributions.
+    const mdRpc = handleMarkdownIngestorRpc("ingestor.ingest", {
+      sourceId: "doc-md",
+      content: "# Title\nBody\n## Sub\nText",
+    });
+    expect(mdRpc.spans.length).toBe(2);
+    expect(mdRpc.spans[0]?.quoteHash.length).toBe(64);
+    expect(mdRpc.spans[0]?.tags).toEqual(["heading:Title"]);
+
+    let capturedAuth = "";
+    const rpcResponse = await completeOpenAiCompatibleRpc(
+      {
+        modelId: "gpt-4o-mini",
+        messages: [{ role: "user", content: "ping" }],
+        apiKey: "test-key",
+      },
+      (_url, init) => {
+        capturedAuth = new Headers(init?.headers).get("authorization") ?? "";
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: "stop",
+                  message: { role: "assistant", content: "pong" },
+                },
+              ],
+              usage: { prompt_tokens: 5, completion_tokens: 2 },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      },
+    );
+    expect(capturedAuth).toBe("Bearer test-key");
+    expect(rpcResponse.content).toBe("pong");
+    expect(rpcResponse.inputTokens).toBe(5);
   });
 });

@@ -12,12 +12,12 @@
       "trustLevel": "official",
       "license": "MIT",
       "capabilities": ["llm:complete", "llm:embed", "network:outbound"],
-      "networkAllow": ["https://api.openai.com"],
+      "networkAllow": ["api.openai.com"],
       "localManifestPath": "plugins/official/custom-openai-compatible-provider/manifest.json",
       "manifestUrl": "https://plugins.kveria.com/manifests/official.custom-openai-compatible-provider/0.0.1/manifest.json",
       "bundleUrl": "https://plugins.kveria.com/bundles/official.custom-openai-compatible-provider/0.0.1/official.custom-openai-compatible-provider-0.0.1.kvpkg",
-      "manifest_sha256": "55d075293f2faf47cec36194e9804e48631e8c19a76f5da188cf5399c502769b",
-      "bundle_sha256": "f38a7f3a0d752fcd85dcbae143b5e8e5023241c9f2221a26c785ae519e8249cc"
+      "manifest_sha256": "5dc1dbab38c923008abdd0c70cc00db2c281e85f18b5d875e812ba3dc91fe79d",
+      "bundle_sha256": "81403559371d9337e30952aecf8c626e8d51e98e53f8af058a62257f0e47843d"
     },
     {
       "id": "official.markdown-vault-ingestor",
@@ -33,8 +33,8 @@
       "localManifestPath": "plugins/official/markdown-vault-ingestor/manifest.json",
       "manifestUrl": "https://plugins.kveria.com/manifests/official.markdown-vault-ingestor/0.0.1/manifest.json",
       "bundleUrl": "https://plugins.kveria.com/bundles/official.markdown-vault-ingestor/0.0.1/official.markdown-vault-ingestor-0.0.1.kvpkg",
-      "manifest_sha256": "c70ca8e7c38b51732aa505db34958aaba485957d39521421793d66f290b6f102",
-      "bundle_sha256": "62abd16c124a7915057b7fce240779030af06efd75605197037969f574494c09"
+      "manifest_sha256": "2e4640badc4279b5dc201495d2c921489624ca20306ab8d731f21135905c33e8",
+      "bundle_sha256": "dac7521f928dbc7e6da03c7f553fce496619bbe02c58c07ae67c2ca869804ee1"
     },
     {
       "id": "official.csv-table-viewer",
