@@ -1,0 +1,23 @@
+{
+  "id": "official.subtitle-transcript-ingestor",
+  "name": "Subtitle Transcript Ingestor",
+  "version": "0.0.1",
+  "kind": "ingestor",
+  "runtime": "js-utility",
+  "entryPoint": "src/index.ts",
+  "minKveriaVersion": "0.0.1",
+  "license": "MIT",
+  "capabilities": ["vault:read"],
+  "networkAllow": [],
+  "contributes": {
+    "ingestors": [
+      {
+        "id": "subtitle-transcript",
+        "label": "Subtitle Transcript Ingestor",
+        "extensions": [".srt", ".vtt"],
+        "mediaTypes": ["application/x-subrip", "text/vtt", "text/plain"],
+        "method": "ingestor.ingest"
+      }
+    ]
+  }
+}
