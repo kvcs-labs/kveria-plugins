@@ -1,0 +1,91 @@
+{
+  "id": "official.mixu-narrative",
+  "name": "Mixu Narrative Domain Profile",
+  "version": "0.1.0",
+  "kind": "retriever",
+  "runtime": "js-utility",
+  "entryPoint": "src/index.ts",
+  "minKveriaVersion": "0.0.1",
+  "license": "Apache-2.0",
+  "capabilities": ["vault:read", "ui:panel"],
+  "networkAllow": [],
+  "contributes": {
+    "tools": [
+      {
+        "name": "mixu_narrative_query",
+        "description": "Project a spoiler-safe Mixu narrative graph slice at a reader reveal horizon and query visible entities, assertions, events, identity links, scopes, and reader overlays.",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["graph", "horizon"],
+          "properties": {
+            "graph": {
+              "description": "Mixu narrative graph v1 object or JSON string containing entities, entity_names, evidence_anchors, assertions, assertion_transitions, identity_links, events, scopes, and optional user_overlays.",
+              "oneOf": [
+                { "type": "object" },
+                { "type": "string", "minLength": 1 }
+              ]
+            },
+            "horizon": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Reader reveal ordinal (r) bounding all projected records."
+            },
+            "charOffset": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Optional character offset inside the boundary reveal window for reveal_char_end gating."
+            },
+            "scopeId": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Optional exact narrative scope identifier filter (for example scope:main or scope:inner/doc_1)."
+            },
+            "query": {
+              "type": "string",
+              "maxLength": 512,
+              "description": "Optional lexical query matched against visible names, labels, predicates, qualifiers, and timestamps."
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "all",
+                "entity",
+                "assertion",
+                "event",
+                "scope",
+                "identity_link",
+                "overlay"
+              ],
+              "description": "Optional record category filter."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "description": "Maximum number of ranked visible records returned (default 20, cap 100)."
+            }
+          }
+        },
+        "requiredCapabilities": ["vault:read"],
+        "operationKind": "vault_read",
+        "requiresApproval": false,
+        "method": "tool.execute"
+      }
+    ],
+    "fileViewers": [
+      {
+        "id": "narrative-graph",
+        "label": "Mixu Narrative Graph Inspector",
+        "extensions": [".narrative.json", ".mixu.json"],
+        "mediaTypes": [
+          "application/vnd.mixu.narrative-graph+json",
+          "application/json"
+        ],
+        "panelKind": "custom-panel",
+        "readOnly": true,
+        "method": "viewer.render"
+      }
+    ]
+  }
+}

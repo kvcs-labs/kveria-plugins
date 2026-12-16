@@ -83,7 +83,7 @@ describe("Deterministic .kvpkg Bundling & Pinning Verification", () => {
       (entry) =>
         entry.status === "active" && entry.localManifestPath !== undefined,
     );
-    expect(activeEntries.length).toBe(4);
+    expect(activeEntries.length).toBe(5);
 
     for (const entry of activeEntries) {
       const pluginDir = dirname(
@@ -254,6 +254,7 @@ describe("Deterministic .kvpkg Bundling & Pinning Verification", () => {
         "0.0.1",
       ),
       formatBundleRelativePath("official.markdown-vault-ingestor", "0.0.1"),
+      formatBundleRelativePath("official.mixu-narrative", "0.1.0"),
       formatBundleRelativePath(
         "official.subtitle-transcript-ingestor",
         "0.0.1",

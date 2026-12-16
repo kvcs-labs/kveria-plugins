@@ -253,6 +253,67 @@ describe("Plugin Registry Verification & Official Reference Plugins", () => {
         method: "ingestor.ingest",
       },
     ]);
+
+    const mixuManifest = JSON.parse(
+      readFileSync(
+        resolve(repoRoot, "plugins/official/mixu-narrative/manifest.json"),
+        "utf8",
+      ),
+    ) as {
+      readonly kind: string;
+      readonly license: string;
+      readonly capabilities: readonly string[];
+      readonly networkAllow: readonly string[];
+      readonly contributes: {
+        readonly tools: readonly {
+          readonly name: string;
+          readonly description: string;
+          readonly inputSchema: {
+            readonly required: readonly string[];
+          };
+          readonly requiredCapabilities: readonly string[];
+          readonly operationKind: string;
+          readonly method: string;
+        }[];
+        readonly fileViewers: readonly {
+          readonly id: string;
+          readonly label: string;
+          readonly extensions: readonly string[];
+          readonly mediaTypes: readonly string[];
+          readonly panelKind: string;
+          readonly readOnly: boolean;
+          readonly method: string;
+        }[];
+      };
+    };
+    expect(mixuManifest.kind).toBe("retriever");
+    expect(mixuManifest.license).toBe("Apache-2.0");
+    expect(mixuManifest.capabilities).toEqual(["vault:read", "ui:panel"]);
+    expect(mixuManifest.networkAllow).toEqual([]);
+    expect(mixuManifest.contributes.tools).toHaveLength(1);
+    expect(mixuManifest.contributes.tools[0]).toMatchObject({
+      name: "mixu_narrative_query",
+      requiredCapabilities: ["vault:read"],
+      operationKind: "vault_read",
+      method: "tool.execute",
+      inputSchema: {
+        required: ["graph", "horizon"],
+      },
+    });
+    expect(mixuManifest.contributes.fileViewers).toEqual([
+      {
+        id: "narrative-graph",
+        label: "Mixu Narrative Graph Inspector",
+        extensions: [".narrative.json", ".mixu.json"],
+        mediaTypes: [
+          "application/vnd.mixu.narrative-graph+json",
+          "application/json",
+        ],
+        panelKind: "custom-panel",
+        readOnly: true,
+        method: "viewer.render",
+      },
+    ]);
   });
 
   test("rejects manifest SHA-256 tamper and capability wildcard violations", () => {
