@@ -1,14 +1,22 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import * as zlib from "node:zlib";
 import { describe, expect, test } from "bun:test";
 import {
   formatBundleRelativePath,
+  formatCanonicalBundleUrl,
+  formatCanonicalManifestUrl,
+  formatManifestRelativePath,
+  isSafeOutboundHost,
   packActiveRegistryBundles,
   packKvpkgFromDirectory,
   packKvpkgFromEntries,
+  parseAndValidateKvpkgManifest,
   parseBundleChecksums,
+  stageR2Distribution,
   validateTarEntryPath,
 } from "../scripts/pack-kvpkg.ts";
 import {
@@ -260,5 +268,250 @@ describe("Deterministic .kvpkg Bundling & Pinning Verification", () => {
         "0.0.1",
       ),
     ]);
+  });
+
+  test("stages R2 manifests, bundles, canonical URL files, and basename checksum sidecars", () => {
+    packActiveRegistryBundles(repoRoot, {
+      writeDist: true,
+      writeCatalog: false,
+    });
+    const outputDir = mkdtempSync(join(tmpdir(), "kveria-r2-stage-"));
+    try {
+      const staged = stageR2Distribution(repoRoot, { outputDir });
+      const stagedPaths = new Set(
+        staged.stagedFiles.map((file) => file.relativePath),
+      );
+      expect(stagedPaths.has("catalog.v1.json")).toBe(true);
+      expect(stagedPaths.has("revoked.json")).toBe(true);
+      expect(stagedPaths.has("catalog.v1.json.sha256")).toBe(true);
+      expect(stagedPaths.has("revoked.json.sha256")).toBe(true);
+      expect(stagedPaths.has("bundles/CHECKSUMS.sha256")).toBe(true);
+
+      const activeEntries = catalog.plugins.filter(
+        (entry) => entry.status === "active",
+      );
+      for (const entry of activeEntries) {
+        const manifestRelPath = `manifests/${formatManifestRelativePath(entry.id, entry.version)}`;
+        const bundleRelPath = `bundles/${formatBundleRelativePath(entry.id, entry.version)}`;
+        expect(stagedPaths.has(manifestRelPath)).toBe(true);
+        expect(stagedPaths.has(bundleRelPath)).toBe(true);
+        expect(existsSync(join(outputDir, manifestRelPath))).toBe(true);
+        expect(existsSync(join(outputDir, bundleRelPath))).toBe(true);
+        expect(entry.manifestUrl).toBe(
+          formatCanonicalManifestUrl(entry.id, entry.version),
+        );
+        expect(entry.bundleUrl).toBe(
+          formatCanonicalBundleUrl(entry.id, entry.version),
+        );
+        const emittedManifest = readFileSync(join(outputDir, manifestRelPath));
+        expect(createHash("sha256").update(emittedManifest).digest("hex")).toBe(
+          entry.manifest_sha256 ?? "",
+        );
+      }
+
+      const catalogSidecar = readFileSync(
+        join(outputDir, "catalog.v1.json.sha256"),
+        "utf8",
+      );
+      expect(catalogSidecar).toBe(`${staged.catalogSha256}  catalog.v1.json\n`);
+      expect(catalogSidecar).not.toContain("dist/r2");
+      const revokedSidecar = readFileSync(
+        join(outputDir, "revoked.json.sha256"),
+        "utf8",
+      );
+      expect(revokedSidecar).toBe(`${staged.revokedSha256}  revoked.json\n`);
+
+      const catalogCheck = spawnSync(
+        "sha256sum",
+        ["-c", "catalog.v1.json.sha256"],
+        { cwd: outputDir, encoding: "utf8" },
+      );
+      expect(catalogCheck.status).toBe(0);
+      const revokedCheck = spawnSync(
+        "sha256sum",
+        ["-c", "revoked.json.sha256"],
+        { cwd: outputDir, encoding: "utf8" },
+      );
+      expect(revokedCheck.status).toBe(0);
+      const bundleCheck = spawnSync("sha256sum", ["-c", "CHECKSUMS.sha256"], {
+        cwd: join(outputDir, "bundles"),
+        encoding: "utf8",
+      });
+      expect(bundleCheck.status).toBe(0);
+
+      const badCatalog: RegistryCatalog = {
+        ...catalog,
+        plugins: catalog.plugins.map((entry) =>
+          entry.id === "official.markdown-vault-ingestor"
+            ? {
+                ...entry,
+                bundleUrl:
+                  "https://plugins.kveria.com/bundles/official.rogue/0.0.1/official.rogue-0.0.1.kvpkg",
+              }
+            : entry,
+        ),
+      };
+      expect(() =>
+        stageR2Distribution(repoRoot, { outputDir, catalog: badCatalog }),
+      ).toThrow("must be canonical");
+    } finally {
+      rmSync(outputDir, { recursive: true, force: true });
+    }
+  });
+
+  test("enforces strict manifest keys, required networkAllow, host rules, and contributes structure", () => {
+    const baseManifest = {
+      id: "official.test-plugin",
+      name: "Test Plugin",
+      version: "0.0.1",
+      kind: "ingestor",
+      runtime: "js-utility",
+      entryPoint: "src/index.ts",
+      minKveriaVersion: "0.0.1",
+      license: "MIT",
+      capabilities: ["vault:read"],
+      networkAllow: [],
+    };
+    const packBytes = (manifest: Record<string, unknown>) =>
+      packKvpkgFromEntries([
+        {
+          path: "manifest.json",
+          data: new TextEncoder().encode(JSON.stringify(manifest)),
+        },
+        {
+          path: "src/index.ts",
+          data: new TextEncoder().encode("export {};\n"),
+        },
+      ]);
+    const expectInvalid = (
+      manifest: Record<string, unknown>,
+      pattern: RegExp,
+    ) => {
+      expect(() => packBytes(manifest)).toThrow(pattern);
+    };
+
+    expect(packBytes(baseManifest).manifest.id).toBe("official.test-plugin");
+
+    expectInvalid(
+      { ...baseManifest, unknownProperty: true },
+      /unknown property/,
+    );
+    const missingNetworkAllow = { ...baseManifest } as Record<string, unknown>;
+    delete missingNetworkAllow.networkAllow;
+    expectInvalid(missingNetworkAllow, /networkAllow is required/);
+
+    const outboundManifest = {
+      ...baseManifest,
+      capabilities: ["vault:read", "network:outbound"],
+      networkAllow: ["api.openai.com:443"],
+    };
+    expect(packBytes(outboundManifest).manifest.networkAllow).toEqual([
+      "api.openai.com:443",
+    ]);
+    expect(isSafeOutboundHost("api.openai.com")).toBe(true);
+    for (const badHost of [
+      "*.openai.com",
+      "http://api.openai.com",
+      "localhost",
+      "127.0.0.1",
+      "10.0.0.1",
+      "192.168.1.5",
+      "api.openai.com:70000",
+      "bad host",
+    ]) {
+      expect(isSafeOutboundHost(badHost)).toBe(false);
+      expectInvalid(
+        { ...outboundManifest, networkAllow: [badHost] },
+        /networkAllow/,
+      );
+    }
+
+    expectInvalid(
+      {
+        ...baseManifest,
+        contributes: { unknownSection: [] },
+      },
+      /unknown property: unknownSection/,
+    );
+    expectInvalid(
+      {
+        ...baseManifest,
+        contributes: {
+          tools: [
+            {
+              name: "tool_a",
+              description: "Tool A",
+              inputSchema: {},
+              requiredCapabilities: ["vault:write"],
+            },
+          ],
+        },
+      },
+      /undeclared capability "vault:write"/,
+    );
+    expectInvalid(
+      {
+        ...baseManifest,
+        contributes: {
+          fileViewers: [
+            {
+              id: "viewer",
+              label: "Viewer",
+              extensions: ["csv"],
+              panelKind: "file-viewer",
+            },
+          ],
+        },
+      },
+      /invalid file extension/,
+    );
+    expectInvalid(
+      {
+        ...baseManifest,
+        contributes: {
+          ingestors: [
+            {
+              id: "md",
+              label: "MD",
+              extensions: [".md"],
+              mediaTypes: ["text/markdown"],
+            },
+          ],
+        },
+        extensions: {
+          ingestors: [
+            {
+              id: "md",
+              label: "MD Duplicate",
+              extensions: [".md"],
+              mediaTypes: ["text/markdown"],
+            },
+          ],
+        },
+      },
+      /across contributes and extensions/,
+    );
+
+    const validSidecar = parseAndValidateKvpkgManifest(
+      new TextEncoder().encode(
+        JSON.stringify({
+          ...baseManifest,
+          runtime: "sidecar",
+          capabilities: ["vault:read", "process:spawn"],
+          contributes: {
+            tools: [
+              {
+                name: "tool_ok",
+                description: "Valid tool",
+                inputSchema: { type: "object" },
+                requiredCapabilities: ["vault:read"],
+                operationKind: "vault_read",
+              },
+            ],
+          },
+        }),
+      ),
+    );
+    expect(validSidecar.runtime).toBe("sidecar");
   });
 });

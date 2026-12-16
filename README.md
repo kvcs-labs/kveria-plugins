@@ -19,8 +19,8 @@ This repository hosts:
 
 On pushes to `main` touching `registry/` or `plugins/` (and via manual `workflow_dispatch`), `.github/workflows/publish-catalog-r2.yml`:
 
-1. Validates `registry/catalog.v1.json`, `registry/revoked.json`, and `templates/plugin-starter/manifest.json` in strict mode.
-2. Emits deterministic distribution artifacts into `dist/r2/`, including `catalog.v1.json`, `revoked.json`, their `.sha256` digests, and any staged `.kvpkg` bundles under `dist/bundles/`.
+1. Validates `registry/catalog.v1.json`, `registry/revoked.json`, and official plugin manifests in strict mode, including full `contributes`/`extensions` structure and manifest-to-catalog parity for capabilities, host rules, kind, runtime, license, platforms, and contributions.
+2. Stages deterministic distribution artifacts into `dist/r2/`, including `catalog.v1.json`, `revoked.json`, basename-verifiable `.sha256` sidecars (`cd dist/r2 && sha256sum -c catalog.v1.json.sha256`), `bundles/CHECKSUMS.sha256`, packed `.kvpkg` bundles under `bundles/<id>/<version>/`, and active manifests under `manifests/<id>/<version>/manifest.json`. Every advertised URL must map to an emitted file using canonical `https://plugins.kveria.com/...` paths.
 3. Publishes artifacts to Cloudflare R2 (`https://plugins.kveria.com`) via S3-compatible sync when R2 secrets are configured (cleanly skipping with a workflow notice during private `v0.0.1` incubation when credentials are absent). Private and air-gapped teams can mirror the exact same static directory structure onto any internal HTTP/object store.
 
 ## PR Submission Rules
@@ -50,4 +50,12 @@ Run the registry verifier directly:
 
 ```bash
 bun run scripts/verify-registry.ts
+```
+
+Run capability-diff classification against a base-branch catalog (exit code `0` for `safe-update-auto-merge`, `2` for `capability-escalation-review`, and `3` for `new-plugin-review`):
+
+```bash
+bun run scripts/verify-registry.ts --diff \
+  --base-catalog /path/to/base/catalog.v1.json \
+  --head-catalog registry/catalog.v1.json
 ```

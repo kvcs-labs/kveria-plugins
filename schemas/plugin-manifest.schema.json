@@ -72,10 +72,10 @@
     },
     "networkAllow": {
       "type": "array",
-      "description": "Outbound host allowlist rules (hostnames, wildcard hosts, or IPv4 CIDR; no URL schemes).",
+      "description": "Outbound host allowlist rules (public hostnames with optional port; no URL schemes, wildcards, or private/loopback IP literals).",
       "items": {
         "type": "string",
-        "pattern": "^(?!.*://)(?!\\*$)[^\\s]+$"
+        "pattern": "^(?!.*://)(?!.*\\*)[^\\s]+$"
       }
     },
     "contributes": {

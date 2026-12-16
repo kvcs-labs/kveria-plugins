@@ -1137,6 +1137,122 @@ describe("Mixu Narrative Domain Profile Official Plugin", () => {
     ).toThrow(`query must be at most ${NARRATIVE_MAX_QUERY_CHARS}`);
   });
 
+  test("omits hidden attribution context anchors and POV entity qualifiers at earlier horizons", () => {
+    const graph = {
+      graph_schema_version: 1,
+      evidence_anchors: [
+        {
+          evidence_id: "ev_visible",
+          reveal_ordinal: 1,
+          locator: { href: "text/ch01.xhtml", type: "application/xhtml+xml" },
+          excerpt_policy: "LOCATOR_ONLY",
+        },
+        {
+          evidence_id: "ev_hidden_context",
+          reveal_ordinal: 20,
+          locator: { href: "text/ch20.xhtml", type: "application/xhtml+xml" },
+          excerpt_policy: "LOCATOR_ONLY",
+        },
+      ],
+      entities: [
+        { entity_id: "e_visible", entity_type: "PERSON", first_reveal: 1 },
+        { entity_id: "e_hidden_pov", entity_type: "PERSON", first_reveal: 9 },
+      ],
+      assertions: [
+        {
+          assertion_id: "a_visibility",
+          subject_id: "e_visible",
+          predicate: "claims",
+          object_ref: { literal: "clue" },
+          attribution: {
+            kind: "WITNESS_CLAIM",
+            speaker_id: "e_visible",
+            context_anchor_id: "ev_hidden_context",
+          },
+          qualifier: {
+            story_time: "dawn",
+            pov_entity_id: "e_hidden_pov",
+          },
+          first_reveal: 1,
+          evidence_anchor_id: "ev_visible",
+          epistemic_status: "CLAIMED",
+        },
+      ],
+    };
+    const projectAt = (horizon: number) =>
+      projectNarrativeGraph({
+        graph: normalizeNarrativeGraph(graph),
+        horizon,
+        kind: "assertion",
+        limit: 100,
+      });
+
+    const horizon1 = projectAt(1);
+    const assertion1 = findAssertion(horizon1, "a_visibility");
+    expect(assertion1).toBeDefined();
+    expect(assertion1?.attribution.context_anchor_id).toBeUndefined();
+    expect(assertion1?.qualifier?.pov_entity_id).toBeUndefined();
+    expect(assertion1?.qualifier?.story_time).toBe("dawn");
+    expect(JSON.stringify(horizon1)).not.toContain("ev_hidden_context");
+    expect(JSON.stringify(horizon1)).not.toContain("e_hidden_pov");
+
+    const horizon9 = projectAt(9);
+    const assertion9 = findAssertion(horizon9, "a_visibility");
+    expect(assertion9?.attribution.context_anchor_id).toBeUndefined();
+    expect(assertion9?.qualifier?.pov_entity_id).toBe("e_hidden_pov");
+    expect(JSON.stringify(horizon9)).not.toContain("ev_hidden_context");
+
+    const horizon20 = projectAt(20);
+    const assertion20 = findAssertion(horizon20, "a_visibility");
+    expect(assertion20?.attribution.context_anchor_id).toBe(
+      "ev_hidden_context",
+    );
+    expect(assertion20?.qualifier?.pov_entity_id).toBe("e_hidden_pov");
+
+    const qualifierOnlyHidden = projectNarrativeGraph({
+      graph: normalizeNarrativeGraph({
+        graph_schema_version: 1,
+        evidence_anchors: [
+          {
+            evidence_id: "ev_visible",
+            reveal_ordinal: 1,
+            locator: {
+              href: "text/ch01.xhtml",
+              type: "application/xhtml+xml",
+            },
+            excerpt_policy: "LOCATOR_ONLY",
+          },
+        ],
+        entities: [
+          { entity_id: "e_visible", entity_type: "PERSON", first_reveal: 1 },
+          { entity_id: "e_hidden_pov", entity_type: "PERSON", first_reveal: 9 },
+        ],
+        assertions: [
+          {
+            assertion_id: "a_hidden_qualifier_only",
+            subject_id: "e_visible",
+            predicate: "wonders",
+            object_ref: { literal: "why" },
+            attribution: { kind: "NARRATOR" },
+            qualifier: { pov_entity_id: "e_hidden_pov" },
+            first_reveal: 1,
+            evidence_anchor_id: "ev_visible",
+            epistemic_status: "OBSERVED",
+          },
+        ],
+      }),
+      horizon: 1,
+      kind: "assertion",
+      limit: 100,
+    });
+    const assertionOnly = findAssertion(
+      qualifierOnlyHidden,
+      "a_hidden_qualifier_only",
+    );
+    expect(assertionOnly?.qualifier).toBeUndefined();
+    expect(JSON.stringify(qualifierOnlyHidden)).not.toContain("e_hidden_pov");
+  });
+
   test("tool RPC returns grounded projections from object and JSON graph arguments", () => {
     const result = handleMixuNarrativeToolRpc({
       toolName: MIXU_NARRATIVE_TOOL_NAME,
