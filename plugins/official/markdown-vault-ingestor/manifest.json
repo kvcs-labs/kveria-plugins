@@ -8,5 +8,16 @@
   "minKveriaVersion": "0.0.1",
   "license": "MIT",
   "capabilities": ["vault:read"],
-  "networkAllow": []
+  "networkAllow": [],
+  "contributes": {
+    "ingestors": [
+      {
+        "id": "markdown-sections",
+        "label": "Markdown Vault Span Ingestor",
+        "extensions": [".md", ".markdown"],
+        "mediaTypes": ["text/markdown", "text/plain"],
+        "method": "ingestor.ingest"
+      }
+    ]
+  }
 }

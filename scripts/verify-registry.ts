@@ -91,12 +91,41 @@ function isImmutableHttpsUrl(rawUrl: string): boolean {
   return !MUTABLE_URL_SEGMENTS.some((segment) => rawUrl.includes(segment));
 }
 
-function isSafeOutboundHost(hostUrl: string): boolean {
-  if (!hostUrl.startsWith("https://") || hostUrl.includes("*")) {
+function isSafeOutboundHost(hostRule: string): boolean {
+  if (
+    hostRule.length === 0 ||
+    hostRule.includes("://") ||
+    hostRule.includes("*") ||
+    /\s/.test(hostRule)
+  ) {
     return false;
   }
-  return !/^https:\/\/(127\.|10\.|192\.168\.|169\.254\.|localhost|\[::1\])/i.test(
-    hostUrl,
+  const colonIdx = hostRule.lastIndexOf(":");
+  const hostPart = colonIdx === -1 ? hostRule : hostRule.slice(0, colonIdx);
+  if (colonIdx !== -1) {
+    const portStr = hostRule.slice(colonIdx + 1);
+    if (!/^\d{1,5}$/.test(portStr)) {
+      return false;
+    }
+    const port = Number.parseInt(portStr, 10);
+    if (port < 1 || port > 65_535) {
+      return false;
+    }
+  }
+  if (
+    hostPart.toLowerCase() === "localhost" ||
+    /^127\./.test(hostPart) ||
+    /^10\./.test(hostPart) ||
+    /^192\.168\./.test(hostPart) ||
+    /^169\.254\./.test(hostPart) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(hostPart) ||
+    hostPart === "0.0.0.0" ||
+    hostPart === "::1"
+  ) {
+    return false;
+  }
+  return /^(?=.{1,253}$)([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)(\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/.test(
+    hostPart,
   );
 }
 
