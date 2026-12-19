@@ -23,7 +23,7 @@ This repository (`https://github.com/kvcs-labs/kveria-plugins`) is the official 
 
 ## Toolchain & Verification Gates
 
-- Pure Bun (`>= 1.4.6`) configured via `bunfig.toml` and `tsconfig.json`.
+- Pure Bun (`>= 1.5.0`) configured via `bunfig.toml` and `tsconfig.json`.
 - `just check` is the single mandatory verification gate (`fmt-check`, `typecheck`, `lint`, `test`, `verify`, `lint-ci`).
 - `just codeql` runs local GitHub CodeQL (`javascript-typescript`) analysis and enforces zero `error`-level SARIF findings.
 - Git hooks are managed by `lefthook` (`just hooks-install`).
