@@ -22,7 +22,7 @@ jobs:
           fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: canary
+          bun-version: "1.5.0"
       - run: bun install --frozen-lockfile
       - name: Verify registry pins and manifest parity
         run: bun run scripts/verify-registry.ts
