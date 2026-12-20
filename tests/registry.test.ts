@@ -56,7 +56,14 @@ describe("Plugin Registry Verification & Official Reference Plugins", () => {
           readonly required: readonly string[];
           readonly properties: {
             readonly panelKind: { readonly enum: readonly string[] };
+            readonly projection: {
+              readonly properties: Record<string, unknown>;
+            };
           };
+        };
+        readonly canvasNodeContribution: {
+          readonly required: readonly string[];
+          readonly properties: Record<string, unknown>;
         };
         readonly ingestorContribution: {
           readonly required: readonly string[];
@@ -90,7 +97,13 @@ describe("Plugin Registry Verification & Official Reference Plugins", () => {
     });
     expect(
       Object.keys(schema.$defs.pluginContributes.properties).sort(),
-    ).toEqual(["fileViewers", "ingestors", "llmProviders", "tools"]);
+    ).toEqual([
+      "canvasNodes",
+      "fileViewers",
+      "ingestors",
+      "llmProviders",
+      "tools",
+    ]);
     expect(schema.$defs.llmProviderContribution.required).toEqual([
       "id",
       "label",
@@ -109,7 +122,14 @@ describe("Plugin Registry Verification & Official Reference Plugins", () => {
     ]);
     expect(
       schema.$defs.fileViewerContribution.properties.panelKind.enum,
-    ).toEqual(["file-viewer", "custom-panel"]);
+    ).toEqual(["file-viewer", "custom-panel", "canvas-projection"]);
+    expect(
+      Object.keys(
+        schema.$defs.fileViewerContribution.properties.projection.properties,
+      ).sort(),
+    ).toEqual(["maxPayloadBytes", "method", "timeoutMs"]);
+    expect(schema.$defs.canvasNodeContribution.required).toContain("type");
+    expect(schema.$defs.canvasNodeContribution.required).toContain("renderer");
     expect(schema.$defs.ingestorContribution.required).toEqual([
       "id",
       "extensions",
@@ -283,7 +303,18 @@ describe("Plugin Registry Verification & Official Reference Plugins", () => {
           readonly mediaTypes: readonly string[];
           readonly panelKind: string;
           readonly readOnly: boolean;
-          readonly method: string;
+          readonly projection: {
+            readonly method: string;
+            readonly timeoutMs: number;
+            readonly maxPayloadBytes: number;
+          };
+        }[];
+        readonly canvasNodes: readonly {
+          readonly type: string;
+          readonly typeVersion: number;
+          readonly label: string;
+          readonly labelI18n?: { readonly "zh-CN"?: string };
+          readonly renderer: { readonly tier: string; readonly view?: string };
         }[];
       };
     };
@@ -310,11 +341,32 @@ describe("Plugin Registry Verification & Official Reference Plugins", () => {
           "application/vnd.mixu.narrative-graph+json",
           "application/json",
         ],
-        panelKind: "custom-panel",
+        panelKind: "canvas-projection",
         readOnly: true,
-        method: "viewer.render",
+        projection: {
+          method: "canvas.project",
+          timeoutMs: 10000,
+          maxPayloadBytes: 4194304,
+        },
       },
     ]);
+    expect(
+      mixuManifest.contributes.canvasNodes.map((node) => node.type),
+    ).toEqual([
+      "mixu.scope",
+      "mixu.entity",
+      "mixu.assertion",
+      "mixu.event",
+      "mixu.overlay",
+    ]);
+    expect(
+      mixuManifest.contributes.canvasNodes.every(
+        (node) =>
+          node.typeVersion === 1 &&
+          node.renderer.tier === "declarative" &&
+          typeof node.labelI18n?.["zh-CN"] === "string",
+      ),
+    ).toBe(true);
   });
 
   test("rejects manifest SHA-256 tamper and capability wildcard violations", () => {

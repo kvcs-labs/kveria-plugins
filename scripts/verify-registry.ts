@@ -127,6 +127,7 @@ const CONTRIBUTION_CATEGORIES = new Set([
   "fileViewers",
   "ingestors",
   "tools",
+  "canvasNodes",
 ]);
 
 function canonicalJsonStringify(value: unknown): string {

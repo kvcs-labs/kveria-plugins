@@ -175,7 +175,84 @@ const VALID_CAPABILITIES = new Set([
   "ui:panel",
   "process:spawn",
 ]);
-const VALID_PANEL_KINDS = new Set(["file-viewer", "custom-panel"]);
+const VALID_PANEL_KINDS = new Set([
+  "file-viewer",
+  "custom-panel",
+  "canvas-projection",
+]);
+const CANVAS_NODE_TYPE_RE = /^[A-Za-z][A-Za-z0-9._:-]{0,63}$/;
+const CANVAS_NODE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const CANVAS_ICON_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,31}$/;
+const CANVAS_COLOR_RE =
+  /^(?:#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})|token:[a-z0-9_.-]+|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/i;
+const RESERVED_CANVAS_NODE_TYPES = new Set([
+  "note",
+  "vault-note",
+  "file",
+  "image",
+  "visual-reference",
+  "evidence",
+  "group",
+  "generator",
+  "control",
+]);
+const CANVAS_CONFIG_FIELD_TYPES = new Set([
+  "text",
+  "textarea",
+  "markdown",
+  "number",
+  "integer",
+  "boolean",
+  "select",
+  "color",
+]);
+const CANVAS_DECLARATIVE_VIEWS = new Set([
+  "form",
+  "table",
+  "markdown",
+  "image",
+  "key-value",
+  "controls",
+]);
+const CANVAS_EXPORT_FORMATS = new Set([
+  "markdown",
+  "mermaid",
+  "svg",
+  "png",
+  "html",
+  "pdf",
+  "json",
+  "video",
+]);
+const CANVAS_EXPORT_KINDS = new Set([
+  "semantic",
+  "static-frame",
+  "snapshot",
+  "stream",
+]);
+const CANVAS_NODE_ALLOWED_KEYS = new Set([
+  "type",
+  "typeVersion",
+  "label",
+  "labelI18n",
+  "description",
+  "descriptionI18n",
+  "category",
+  "icon",
+  "inputs",
+  "outputs",
+  "configSchema",
+  "defaultData",
+  "renderer",
+  "exportCapabilities",
+  "agentDescription",
+  "agentReadableFields",
+  "agentWritableFields",
+  "migrations",
+  "styleDefaults",
+  "layoutHints",
+  "status",
+]);
 const VALID_PROVIDER_DEPLOY_KINDS = new Set(["local", "intranet", "cloud"]);
 const VALID_TOOL_OPERATION_KINDS = new Set([
   "vault_read",
@@ -204,6 +281,7 @@ const ALLOWED_CONTRIBUTES_KEYS = new Set([
   "fileViewers",
   "ingestors",
   "tools",
+  "canvasNodes",
 ]);
 const FORBIDDEN_OBJECT_KEYS = new Set([
   "__proto__",
@@ -825,6 +903,7 @@ function validateContributesField(
             "panelKind",
             "readOnly",
             "method",
+            "projection",
           ]),
         );
         if (viewer === undefined) {
@@ -872,6 +951,58 @@ function validateContributesField(
           errors.push(
             `${label} "${safeId}" method must be a non-empty string.`,
           );
+        }
+        if (viewer.projection !== undefined) {
+          const projectionLabel = `${label}["${safeId}"].projection`;
+          if (!isPlainRecord(viewer.projection)) {
+            errors.push(`${projectionLabel} must be a plain object.`);
+          } else {
+            for (const key of Object.keys(viewer.projection)) {
+              if (
+                key !== "method" &&
+                key !== "timeoutMs" &&
+                key !== "maxPayloadBytes"
+              ) {
+                errors.push(
+                  `${projectionLabel} contains unknown property: ${key}`,
+                );
+              }
+            }
+            const projectionMethod = viewer.projection.method;
+            if (
+              projectionMethod !== undefined &&
+              (typeof projectionMethod !== "string" ||
+                !CANVAS_NODE_TYPE_RE.test(projectionMethod))
+            ) {
+              errors.push(
+                `${projectionLabel}.method must be a safe RPC method token.`,
+              );
+            }
+            const timeoutMs = viewer.projection.timeoutMs;
+            if (
+              timeoutMs !== undefined &&
+              (typeof timeoutMs !== "number" ||
+                !Number.isInteger(timeoutMs) ||
+                timeoutMs < 100 ||
+                timeoutMs > 30_000)
+            ) {
+              errors.push(
+                `${projectionLabel}.timeoutMs must be an integer between 100 and 30000.`,
+              );
+            }
+            const maxPayloadBytes = viewer.projection.maxPayloadBytes;
+            if (
+              maxPayloadBytes !== undefined &&
+              (typeof maxPayloadBytes !== "number" ||
+                !Number.isInteger(maxPayloadBytes) ||
+                maxPayloadBytes < 1024 ||
+                maxPayloadBytes > 16 * 1024 * 1024)
+            ) {
+              errors.push(
+                `${projectionLabel}.maxPayloadBytes must be an integer between 1024 and 16777216.`,
+              );
+            }
+          }
         }
       }
     }
@@ -1028,6 +1159,397 @@ function validateContributesField(
         ) {
           errors.push(
             `${label} "${safeName}" method must be a non-empty string.`,
+          );
+        }
+      }
+    }
+  }
+
+  if (raw.canvasNodes !== undefined) {
+    const rawNodes = raw.canvasNodes;
+    const nodesLabel = `${fieldName}.canvasNodes`;
+    if (!Array.isArray(rawNodes)) {
+      errors.push(`${nodesLabel} must be an array.`);
+    } else {
+      if (rawNodes.length === 0) {
+        errors.push(`${nodesLabel} must not be empty when present.`);
+      }
+      if (rawNodes.length > 128) {
+        errors.push(`${nodesLabel} must not exceed 128 entries.`);
+      }
+      if (!declaredCapabilities.has("ui:panel")) {
+        errors.push(
+          `${nodesLabel} requires declaring the "ui:panel" capability.`,
+        );
+      }
+      const seenNodeKeys = new Set<string>();
+      for (const rawNode of rawNodes) {
+        if (!isPlainRecord(rawNode)) {
+          errors.push(`${nodesLabel} entries must be plain objects.`);
+          continue;
+        }
+        for (const key of Object.keys(rawNode)) {
+          if (!CANVAS_NODE_ALLOWED_KEYS.has(key)) {
+            errors.push(`${nodesLabel} contains unknown property: ${key}`);
+          }
+        }
+        const nodeType = rawNode.type;
+        const typeVersion = rawNode.typeVersion;
+        const nodeKey =
+          typeof nodeType === "string"
+            ? `${nodeType}@${String(typeVersion)}`
+            : "unknown";
+        if (
+          typeof nodeType !== "string" ||
+          !CANVAS_NODE_TYPE_RE.test(nodeType)
+        ) {
+          errors.push(`${nodesLabel}.type must be a safe node type token.`);
+        } else if (RESERVED_CANVAS_NODE_TYPES.has(nodeType)) {
+          errors.push(
+            `${nodesLabel} type "${nodeType}" is reserved for bundled Canvas nodes.`,
+          );
+        }
+        if (
+          typeof typeVersion !== "number" ||
+          !Number.isInteger(typeVersion) ||
+          typeVersion < 1 ||
+          typeVersion > 100_000
+        ) {
+          errors.push(`${nodesLabel}.typeVersion must be a positive integer.`);
+        }
+        if (seenNodeKeys.has(nodeKey)) {
+          errors.push(`${nodesLabel} duplicates node definition "${nodeKey}".`);
+        }
+        seenNodeKeys.add(nodeKey);
+        if (!isNonBlankString(rawNode.label) || rawNode.label.length > 128) {
+          errors.push(
+            `${nodesLabel} "${nodeKey}" label must be a bounded non-empty string.`,
+          );
+        }
+        if (
+          rawNode.description !== undefined &&
+          (typeof rawNode.description !== "string" ||
+            rawNode.description.length > 1024)
+        ) {
+          errors.push(
+            `${nodesLabel} "${nodeKey}" description must be bounded text.`,
+          );
+        }
+        if (
+          typeof rawNode.category !== "string" ||
+          !CANVAS_NODE_TYPE_RE.test(rawNode.category)
+        ) {
+          errors.push(
+            `${nodesLabel} "${nodeKey}" category must be a safe category token.`,
+          );
+        }
+        if (
+          typeof rawNode.icon !== "string" ||
+          !CANVAS_ICON_RE.test(rawNode.icon)
+        ) {
+          errors.push(
+            `${nodesLabel} "${nodeKey}" icon must be a safe icon token.`,
+          );
+        }
+        const portIds = new Set<string>();
+        for (const portSide of ["inputs", "outputs"] as const) {
+          const ports = rawNode[portSide];
+          const portsLabel = `${nodesLabel} "${nodeKey}".${portSide}`;
+          if (!Array.isArray(ports)) {
+            errors.push(`${portsLabel} must be an array.`);
+            continue;
+          }
+          if (ports.length > 32) {
+            errors.push(`${portsLabel} must not exceed 32 ports.`);
+          }
+          for (const port of ports) {
+            if (!isPlainRecord(port)) {
+              errors.push(`${portsLabel} entries must be plain objects.`);
+              continue;
+            }
+            const portId = port.id;
+            if (typeof portId !== "string" || !CANVAS_NODE_ID_RE.test(portId)) {
+              errors.push(`${portsLabel}.id must be a safe port id.`);
+            } else if (portIds.has(portId)) {
+              errors.push(`${portsLabel}.id duplicates port id "${portId}".`);
+            } else {
+              portIds.add(portId);
+            }
+            if (
+              typeof port.dataType !== "string" ||
+              !CANVAS_NODE_TYPE_RE.test(port.dataType)
+            ) {
+              errors.push(`${portsLabel}.dataType must be a safe type token.`);
+            }
+            if (
+              port.label !== undefined &&
+              (!isNonBlankString(port.label) || port.label.length > 128)
+            ) {
+              errors.push(`${portsLabel}.label must be a bounded string.`);
+            }
+            if (
+              port.multiple !== undefined &&
+              typeof port.multiple !== "boolean"
+            ) {
+              errors.push(`${portsLabel}.multiple must be a boolean.`);
+            }
+            if (
+              port.required !== undefined &&
+              typeof port.required !== "boolean"
+            ) {
+              errors.push(`${portsLabel}.required must be a boolean.`);
+            }
+          }
+        }
+        const configSchema = rawNode.configSchema;
+        const configKeys = new Set<string>();
+        if (!isPlainRecord(configSchema)) {
+          errors.push(
+            `${nodesLabel} "${nodeKey}".configSchema must be an object.`,
+          );
+        } else {
+          const fields = configSchema.fields;
+          if (!Array.isArray(fields)) {
+            errors.push(
+              `${nodesLabel} "${nodeKey}".configSchema.fields must be an array.`,
+            );
+          } else {
+            if (fields.length > 64) {
+              errors.push(
+                `${nodesLabel} "${nodeKey}".configSchema.fields must not exceed 64 fields.`,
+              );
+            }
+            for (const field of fields) {
+              if (!isPlainRecord(field)) {
+                errors.push(
+                  `${nodesLabel} "${nodeKey}".configSchema.fields entries must be plain objects.`,
+                );
+                continue;
+              }
+              const fieldKey = field.key;
+              if (
+                typeof fieldKey !== "string" ||
+                !CANVAS_NODE_TYPE_RE.test(fieldKey)
+              ) {
+                errors.push(
+                  `${nodesLabel} "${nodeKey}".configSchema field key must be a safe key.`,
+                );
+              } else if (configKeys.has(fieldKey)) {
+                errors.push(
+                  `${nodesLabel} "${nodeKey}".configSchema duplicates field key "${fieldKey}".`,
+                );
+              } else {
+                configKeys.add(fieldKey);
+              }
+              if (
+                typeof field.type !== "string" ||
+                !CANVAS_CONFIG_FIELD_TYPES.has(field.type)
+              ) {
+                errors.push(
+                  `${nodesLabel} "${nodeKey}".configSchema field "${String(fieldKey)}" has unsupported type.`,
+                );
+              }
+              if (!isNonBlankString(field.label) || field.label.length > 128) {
+                errors.push(
+                  `${nodesLabel} "${nodeKey}".configSchema field "${String(fieldKey)}" label must be bounded.`,
+                );
+              }
+              if (
+                field.type === "select" &&
+                (!Array.isArray(field.options) || field.options.length === 0)
+              ) {
+                errors.push(
+                  `${nodesLabel} "${nodeKey}".configSchema select field "${String(fieldKey)}" requires options.`,
+                );
+              }
+              if (
+                field.maxLength !== undefined &&
+                (typeof field.maxLength !== "number" ||
+                  !Number.isInteger(field.maxLength) ||
+                  field.maxLength < 1 ||
+                  field.maxLength > 100_000)
+              ) {
+                errors.push(
+                  `${nodesLabel} "${nodeKey}".configSchema field "${String(fieldKey)}" maxLength must be bounded.`,
+                );
+              }
+            }
+          }
+        }
+        if (!isPlainRecord(rawNode.defaultData)) {
+          errors.push(
+            `${nodesLabel} "${nodeKey}".defaultData must be a plain object.`,
+          );
+        } else if (hasForbiddenObjectKeys(rawNode.defaultData)) {
+          errors.push(
+            `${nodesLabel} "${nodeKey}".defaultData contains forbidden key.`,
+          );
+        }
+        const renderer = rawNode.renderer;
+        if (!isPlainRecord(renderer)) {
+          errors.push(`${nodesLabel} "${nodeKey}".renderer must be an object.`);
+        } else if (renderer.tier === "trusted") {
+          errors.push(
+            `${nodesLabel} "${nodeKey}".renderer tier "trusted" is not permitted in plugin manifests.`,
+          );
+        } else if (renderer.tier === "declarative") {
+          if (
+            typeof renderer.view !== "string" ||
+            !CANVAS_DECLARATIVE_VIEWS.has(renderer.view)
+          ) {
+            errors.push(
+              `${nodesLabel} "${nodeKey}".renderer.view must be a supported declarative view.`,
+            );
+          }
+          if (renderer.fields !== undefined) {
+            if (!Array.isArray(renderer.fields)) {
+              errors.push(
+                `${nodesLabel} "${nodeKey}".renderer.fields must be an array.`,
+              );
+            } else {
+              for (const fieldKey of renderer.fields) {
+                if (typeof fieldKey !== "string" || !configKeys.has(fieldKey)) {
+                  errors.push(
+                    `${nodesLabel} "${nodeKey}".renderer.fields references undeclared config field "${String(fieldKey)}".`,
+                  );
+                }
+              }
+            }
+          }
+          if (
+            renderer.readOnly !== undefined &&
+            typeof renderer.readOnly !== "boolean"
+          ) {
+            errors.push(
+              `${nodesLabel} "${nodeKey}".renderer.readOnly must be a boolean.`,
+            );
+          }
+        } else if (
+          renderer.tier !== "sandboxed" ||
+          typeof renderer.entry !== "string" ||
+          typeof renderer.sha256 !== "string" ||
+          !/^[a-f0-9]{64}$/i.test(renderer.sha256)
+        ) {
+          errors.push(
+            `${nodesLabel} "${nodeKey}".renderer must be a valid declarative or sandboxed descriptor.`,
+          );
+        }
+        const exportCapabilities = rawNode.exportCapabilities;
+        if (!Array.isArray(exportCapabilities)) {
+          errors.push(
+            `${nodesLabel} "${nodeKey}".exportCapabilities must be an array.`,
+          );
+        } else {
+          const seenFormats = new Set<string>();
+          for (const capability of exportCapabilities) {
+            if (!isPlainRecord(capability)) {
+              errors.push(
+                `${nodesLabel} "${nodeKey}".exportCapabilities entries must be plain objects.`,
+              );
+              continue;
+            }
+            const format = capability.format;
+            if (
+              typeof format !== "string" ||
+              !CANVAS_EXPORT_FORMATS.has(format)
+            ) {
+              errors.push(
+                `${nodesLabel} "${nodeKey}".exportCapabilities has unsupported format.`,
+              );
+            } else if (seenFormats.has(format)) {
+              errors.push(
+                `${nodesLabel} "${nodeKey}".exportCapabilities duplicates format "${format}".`,
+              );
+            } else {
+              seenFormats.add(format);
+            }
+            if (
+              typeof capability.kind !== "string" ||
+              !CANVAS_EXPORT_KINDS.has(capability.kind)
+            ) {
+              errors.push(
+                `${nodesLabel} "${nodeKey}".exportCapabilities has unsupported kind.`,
+              );
+            }
+          }
+        }
+        if (
+          !isNonBlankString(rawNode.agentDescription) ||
+          rawNode.agentDescription.length > 4096
+        ) {
+          errors.push(
+            `${nodesLabel} "${nodeKey}".agentDescription must be bounded non-empty text.`,
+          );
+        }
+        for (const listName of [
+          "agentReadableFields",
+          "agentWritableFields",
+        ] as const) {
+          const list = rawNode[listName];
+          if (list === undefined) {
+            continue;
+          }
+          if (!Array.isArray(list) || list.length > 64) {
+            errors.push(
+              `${nodesLabel} "${nodeKey}".${listName} must be an array of up to 64 field keys.`,
+            );
+          } else {
+            for (const fieldKey of list) {
+              if (
+                typeof fieldKey !== "string" ||
+                !CANVAS_NODE_TYPE_RE.test(fieldKey)
+              ) {
+                errors.push(
+                  `${nodesLabel} "${nodeKey}".${listName} contains an invalid field key.`,
+                );
+              }
+            }
+          }
+        }
+        if (
+          rawNode.migrations !== undefined &&
+          !Array.isArray(rawNode.migrations)
+        ) {
+          errors.push(
+            `${nodesLabel} "${nodeKey}".migrations must be an array.`,
+          );
+        }
+        if (rawNode.styleDefaults !== undefined) {
+          if (!isPlainRecord(rawNode.styleDefaults)) {
+            errors.push(
+              `${nodesLabel} "${nodeKey}".styleDefaults must be an object.`,
+            );
+          } else {
+            for (const colorKey of ["fill", "stroke", "textColor"] as const) {
+              const colorValue = rawNode.styleDefaults[colorKey];
+              if (
+                colorValue !== undefined &&
+                (typeof colorValue !== "string" ||
+                  !CANVAS_COLOR_RE.test(colorValue))
+              ) {
+                errors.push(
+                  `${nodesLabel} "${nodeKey}".styleDefaults.${colorKey} must be a safe allowlisted color.`,
+                );
+              }
+            }
+          }
+        }
+        if (
+          rawNode.layoutHints !== undefined &&
+          !isPlainRecord(rawNode.layoutHints)
+        ) {
+          errors.push(
+            `${nodesLabel} "${nodeKey}".layoutHints must be an object.`,
+          );
+        }
+        if (
+          rawNode.status !== undefined &&
+          rawNode.status !== "stable" &&
+          rawNode.status !== "preview" &&
+          rawNode.status !== "deprecated"
+        ) {
+          errors.push(
+            `${nodesLabel} "${nodeKey}".status must be stable, preview or deprecated.`,
           );
         }
       }
@@ -1218,6 +1740,7 @@ export function parseAndValidateKvpkgManifest(
     fileViewers: new Set<string>(),
     ingestors: new Set<string>(),
     tools: new Set<string>(),
+    canvasNodes: new Set<string>(),
   };
   validateContributesField(
     record.contributes,
@@ -1496,6 +2019,7 @@ export function resolveManifestContributions(
     "fileViewers",
     "ingestors",
     "tools",
+    "canvasNodes",
   ] as const) {
     const primary = manifest.contributes?.[key];
     const legacy = manifest.extensions?.[key];

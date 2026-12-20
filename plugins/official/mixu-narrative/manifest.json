@@ -22,8 +22,13 @@
             "graph": {
               "description": "Mixu narrative graph v1 object or JSON string containing entities, entity_names, evidence_anchors, assertions, assertion_transitions, identity_links, events, scopes, and optional user_overlays.",
               "oneOf": [
-                { "type": "object" },
-                { "type": "string", "minLength": 1 }
+                {
+                  "type": "object"
+                },
+                {
+                  "type": "string",
+                  "minLength": 1
+                }
               ]
             },
             "horizon": {
@@ -82,9 +87,1546 @@
           "application/vnd.mixu.narrative-graph+json",
           "application/json"
         ],
-        "panelKind": "custom-panel",
+        "panelKind": "canvas-projection",
         "readOnly": true,
-        "method": "viewer.render"
+        "projection": {
+          "method": "canvas.project",
+          "timeoutMs": 10000,
+          "maxPayloadBytes": 4194304
+        }
+      }
+    ],
+    "canvasNodes": [
+      {
+        "type": "mixu.scope",
+        "typeVersion": 1,
+        "label": "Narrative Scope",
+        "labelI18n": {
+          "zh-CN": "\u53d9\u4e8b\u4f5c\u7528\u57df"
+        },
+        "description": "Projected visible narrative scope frame card with reveal-safe metadata.",
+        "descriptionI18n": {
+          "zh-CN": "\u6295\u5f71\u540e\u7684\u53ef\u89c1\u53d9\u4e8b\u4f5c\u7528\u57df\u5361\u7247\uff0c\u5305\u542b\u7b26\u5408\u5267\u900f\u8fb9\u754c\u7684\u5143\u6570\u636e\u3002"
+        },
+        "category": "mixu-narrative",
+        "icon": "mixu-scope",
+        "inputs": [],
+        "outputs": [
+          {
+            "id": "out",
+            "label": "Output",
+            "labelI18n": {
+              "zh-CN": "\u8f93\u51fa"
+            },
+            "dataType": "mixu.scope",
+            "multiple": true,
+            "description": "Outgoing spoiler-safe projected references."
+          }
+        ],
+        "configSchema": {
+          "fields": [
+            {
+              "key": "title",
+              "type": "text",
+              "label": "Title",
+              "labelI18n": {
+                "zh-CN": "\u6807\u9898"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "scopeId",
+              "type": "text",
+              "label": "Scope identifier",
+              "labelI18n": {
+                "zh-CN": "\u4f5c\u7528\u57df\u6807\u8bc6"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "scopeKind",
+              "type": "select",
+              "label": "Scope kind",
+              "labelI18n": {
+                "zh-CN": "\u4f5c\u7528\u57df\u7c7b\u578b"
+              },
+              "options": [
+                {
+                  "value": "main",
+                  "label": "Main",
+                  "labelI18n": {
+                    "zh-CN": "\u4e3b\u7ebf"
+                  }
+                },
+                {
+                  "value": "inner",
+                  "label": "Inner",
+                  "labelI18n": {
+                    "zh-CN": "\u5185\u5d4c"
+                  }
+                },
+                {
+                  "value": "ref",
+                  "label": "Reference",
+                  "labelI18n": {
+                    "zh-CN": "\u5f15\u7528"
+                  }
+                },
+                {
+                  "value": "loop",
+                  "label": "Loop",
+                  "labelI18n": {
+                    "zh-CN": "\u5faa\u73af"
+                  }
+                },
+                {
+                  "value": "world",
+                  "label": "World",
+                  "labelI18n": {
+                    "zh-CN": "\u4e16\u754c"
+                  }
+                },
+                {
+                  "value": "theory",
+                  "label": "Theory",
+                  "labelI18n": {
+                    "zh-CN": "\u7406\u8bba"
+                  }
+                },
+                {
+                  "value": "strand",
+                  "label": "Strand",
+                  "labelI18n": {
+                    "zh-CN": "\u5206\u652f"
+                  }
+                },
+                {
+                  "value": "case",
+                  "label": "Case",
+                  "labelI18n": {
+                    "zh-CN": "\u6848\u4ef6"
+                  }
+                }
+              ],
+              "defaultValue": "main",
+              "readOnly": true
+            },
+            {
+              "key": "status",
+              "type": "select",
+              "label": "Status",
+              "labelI18n": {
+                "zh-CN": "\u72b6\u6001"
+              },
+              "options": [
+                {
+                  "value": "active",
+                  "label": "Active",
+                  "labelI18n": {
+                    "zh-CN": "\u8fdb\u884c"
+                  }
+                },
+                {
+                  "value": "popped",
+                  "label": "Popped",
+                  "labelI18n": {
+                    "zh-CN": "\u9000\u51fa"
+                  }
+                },
+                {
+                  "value": "merged",
+                  "label": "Merged",
+                  "labelI18n": {
+                    "zh-CN": "\u5408\u5e76"
+                  }
+                },
+                {
+                  "value": "refuted",
+                  "label": "Refuted",
+                  "labelI18n": {
+                    "zh-CN": "\u53cd\u9a73"
+                  }
+                },
+                {
+                  "value": "open",
+                  "label": "Open",
+                  "labelI18n": {
+                    "zh-CN": "\u5f00\u653e"
+                  }
+                }
+              ],
+              "defaultValue": "open",
+              "readOnly": true
+            },
+            {
+              "key": "firstReveal",
+              "type": "integer",
+              "label": "First reveal",
+              "labelI18n": {
+                "zh-CN": "\u9996\u6b21\u63ed\u793a"
+              },
+              "min": 0,
+              "max": 9007199254740991,
+              "readOnly": true
+            },
+            {
+              "key": "parentScopeId",
+              "type": "text",
+              "label": "Parent scope",
+              "labelI18n": {
+                "zh-CN": "\u7236\u4f5c\u7528\u57df"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "summary",
+              "type": "markdown",
+              "label": "Summary",
+              "labelI18n": {
+                "zh-CN": "\u6458\u8981"
+              },
+              "maxLength": 2000,
+              "readOnly": true
+            }
+          ]
+        },
+        "defaultData": {
+          "title": "Scope",
+          "scopeId": "",
+          "scopeKind": "main",
+          "status": "open",
+          "firstReveal": 0,
+          "parentScopeId": "",
+          "summary": ""
+        },
+        "renderer": {
+          "tier": "declarative",
+          "view": "key-value",
+          "fields": [
+            "scopeId",
+            "scopeKind",
+            "status",
+            "firstReveal",
+            "parentScopeId",
+            "summary"
+          ],
+          "readOnly": true
+        },
+        "exportCapabilities": [
+          {
+            "format": "markdown",
+            "kind": "semantic"
+          },
+          {
+            "format": "svg",
+            "kind": "static-frame"
+          },
+          {
+            "format": "png",
+            "kind": "snapshot"
+          },
+          {
+            "format": "json",
+            "kind": "semantic"
+          },
+          {
+            "format": "html",
+            "kind": "static-frame"
+          }
+        ],
+        "agentDescription": "Read-only projected Mixu narrative scope card. Agents may read scope metadata; scope visibility depends on the host reveal horizon at projection time.",
+        "agentReadableFields": [
+          "title",
+          "scopeId",
+          "scopeKind",
+          "status",
+          "firstReveal",
+          "parentScopeId",
+          "summary"
+        ],
+        "agentWritableFields": [],
+        "migrations": [],
+        "styleDefaults": {
+          "fill": "#ecfeff",
+          "stroke": "#0891b2",
+          "textColor": "#0f172a",
+          "opacity": 1,
+          "strokeWidth": 1.5,
+          "fontSize": 14
+        },
+        "layoutHints": {
+          "defaultWidth": 280,
+          "defaultHeight": 112,
+          "minWidth": 180,
+          "minHeight": 72,
+          "resizable": true
+        },
+        "status": "stable"
+      },
+      {
+        "type": "mixu.entity",
+        "typeVersion": 1,
+        "label": "Narrative Entity",
+        "labelI18n": {
+          "zh-CN": "\u53d9\u4e8b\u5b9e\u4f53"
+        },
+        "description": "Spoiler-safe projected narrative entity card with visible names and resolved identity.",
+        "descriptionI18n": {
+          "zh-CN": "\u7b26\u5408\u5267\u900f\u8fb9\u754c\u7684\u53d9\u4e8b\u5b9e\u4f53\u5361\u7247\uff0c\u5c55\u793a\u53ef\u89c1\u540d\u79f0\u4e0e\u89e3\u6790\u8eab\u4efd\u3002"
+        },
+        "category": "mixu-narrative",
+        "icon": "mixu-entity",
+        "inputs": [
+          {
+            "id": "in",
+            "label": "Input",
+            "labelI18n": {
+              "zh-CN": "\u8f93\u5165"
+            },
+            "dataType": "mixu.entity",
+            "multiple": true,
+            "description": "Incoming spoiler-safe projected references."
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "label": "Output",
+            "labelI18n": {
+              "zh-CN": "\u8f93\u51fa"
+            },
+            "dataType": "mixu.entity",
+            "multiple": true,
+            "description": "Outgoing spoiler-safe projected references."
+          }
+        ],
+        "configSchema": {
+          "fields": [
+            {
+              "key": "title",
+              "type": "text",
+              "label": "Title",
+              "labelI18n": {
+                "zh-CN": "\u6807\u9898"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "entityId",
+              "type": "text",
+              "label": "Entity identifier",
+              "labelI18n": {
+                "zh-CN": "\u5b9e\u4f53\u6807\u8bc6"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "entityType",
+              "type": "select",
+              "label": "Entity type",
+              "labelI18n": {
+                "zh-CN": "\u5b9e\u4f53\u7c7b\u578b"
+              },
+              "options": [
+                {
+                  "value": "PERSON",
+                  "label": "Person",
+                  "labelI18n": {
+                    "zh-CN": "\u4eba\u7269"
+                  }
+                },
+                {
+                  "value": "PERSONA",
+                  "label": "Persona",
+                  "labelI18n": {
+                    "zh-CN": "\u5316\u8eab"
+                  }
+                },
+                {
+                  "value": "LOCATION",
+                  "label": "Location",
+                  "labelI18n": {
+                    "zh-CN": "\u5730\u70b9"
+                  }
+                },
+                {
+                  "value": "ORGANIZATION",
+                  "label": "Organization",
+                  "labelI18n": {
+                    "zh-CN": "\u7ec4\u7ec7"
+                  }
+                },
+                {
+                  "value": "OBJECT",
+                  "label": "Object",
+                  "labelI18n": {
+                    "zh-CN": "\u7269\u4ef6"
+                  }
+                },
+                {
+                  "value": "TEXT_WORK",
+                  "label": "Text work",
+                  "labelI18n": {
+                    "zh-CN": "\u6587\u672c\u4f5c\u54c1"
+                  }
+                },
+                {
+                  "value": "MOTIF",
+                  "label": "Motif",
+                  "labelI18n": {
+                    "zh-CN": "\u6bcd\u9898"
+                  }
+                }
+              ],
+              "defaultValue": "PERSON",
+              "readOnly": true
+            },
+            {
+              "key": "scopeId",
+              "type": "text",
+              "label": "Scope identifier",
+              "labelI18n": {
+                "zh-CN": "\u4f5c\u7528\u57df\u6807\u8bc6"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "firstReveal",
+              "type": "integer",
+              "label": "First reveal",
+              "labelI18n": {
+                "zh-CN": "\u9996\u6b21\u63ed\u793a"
+              },
+              "min": 0,
+              "max": 9007199254740991,
+              "readOnly": true
+            },
+            {
+              "key": "resolvedEntityId",
+              "type": "text",
+              "label": "Resolved identity",
+              "labelI18n": {
+                "zh-CN": "\u89e3\u6790\u8eab\u4efd"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "names",
+              "type": "textarea",
+              "label": "Visible names",
+              "labelI18n": {
+                "zh-CN": "\u53ef\u89c1\u540d\u79f0"
+              },
+              "maxLength": 1000,
+              "readOnly": true
+            },
+            {
+              "key": "summary",
+              "type": "markdown",
+              "label": "Summary",
+              "labelI18n": {
+                "zh-CN": "\u6458\u8981"
+              },
+              "maxLength": 2000,
+              "readOnly": true
+            }
+          ]
+        },
+        "defaultData": {
+          "title": "Entity",
+          "entityId": "",
+          "entityType": "PERSON",
+          "scopeId": "",
+          "firstReveal": 0,
+          "resolvedEntityId": "",
+          "names": "",
+          "summary": ""
+        },
+        "renderer": {
+          "tier": "declarative",
+          "view": "key-value",
+          "fields": [
+            "entityId",
+            "entityType",
+            "scopeId",
+            "firstReveal",
+            "resolvedEntityId",
+            "names",
+            "summary"
+          ],
+          "readOnly": true
+        },
+        "exportCapabilities": [
+          {
+            "format": "markdown",
+            "kind": "semantic"
+          },
+          {
+            "format": "svg",
+            "kind": "static-frame"
+          },
+          {
+            "format": "png",
+            "kind": "snapshot"
+          },
+          {
+            "format": "json",
+            "kind": "semantic"
+          },
+          {
+            "format": "html",
+            "kind": "static-frame"
+          }
+        ],
+        "agentDescription": "Read-only projected Mixu narrative entity card. Only names and identity resolution visible at the projection horizon are present.",
+        "agentReadableFields": [
+          "title",
+          "entityId",
+          "entityType",
+          "scopeId",
+          "firstReveal",
+          "resolvedEntityId",
+          "names",
+          "summary"
+        ],
+        "agentWritableFields": [],
+        "migrations": [],
+        "styleDefaults": {
+          "fill": "#eff6ff",
+          "stroke": "#2563eb",
+          "textColor": "#0f172a",
+          "opacity": 1,
+          "strokeWidth": 1.5,
+          "fontSize": 14
+        },
+        "layoutHints": {
+          "defaultWidth": 260,
+          "defaultHeight": 118,
+          "minWidth": 180,
+          "minHeight": 72,
+          "resizable": true
+        },
+        "status": "stable"
+      },
+      {
+        "type": "mixu.assertion",
+        "typeVersion": 1,
+        "label": "Narrative Assertion",
+        "labelI18n": {
+          "zh-CN": "\u53d9\u4e8b\u65ad\u8a00"
+        },
+        "description": "Projected narrative assertion with effective epistemic status, evidence summary, and visible transitions.",
+        "descriptionI18n": {
+          "zh-CN": "\u6295\u5f71\u540e\u7684\u53d9\u4e8b\u65ad\u8a00\uff0c\u5305\u542b\u751f\u6548\u8ba4\u77e5\u72b6\u6001\u3001\u8bc1\u636e\u6458\u8981\u4e0e\u53ef\u89c1\u72b6\u6001\u53d8\u66f4\u3002"
+        },
+        "category": "mixu-narrative",
+        "icon": "mixu-assertion",
+        "inputs": [
+          {
+            "id": "in",
+            "label": "Input",
+            "labelI18n": {
+              "zh-CN": "\u8f93\u5165"
+            },
+            "dataType": "mixu.assertion",
+            "multiple": true,
+            "description": "Incoming spoiler-safe projected references."
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "label": "Output",
+            "labelI18n": {
+              "zh-CN": "\u8f93\u51fa"
+            },
+            "dataType": "mixu.assertion",
+            "multiple": true,
+            "description": "Outgoing spoiler-safe projected references."
+          }
+        ],
+        "configSchema": {
+          "fields": [
+            {
+              "key": "title",
+              "type": "text",
+              "label": "Title",
+              "labelI18n": {
+                "zh-CN": "\u6807\u9898"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "assertionId",
+              "type": "text",
+              "label": "Assertion identifier",
+              "labelI18n": {
+                "zh-CN": "\u65ad\u8a00\u6807\u8bc6"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "subjectId",
+              "type": "text",
+              "label": "Subject identifier",
+              "labelI18n": {
+                "zh-CN": "\u4e3b\u4f53\u6807\u8bc6"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "subjectName",
+              "type": "text",
+              "label": "Subject name",
+              "labelI18n": {
+                "zh-CN": "\u4e3b\u4f53\u540d\u79f0"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "predicate",
+              "type": "text",
+              "label": "Predicate",
+              "labelI18n": {
+                "zh-CN": "\u8c13\u8bcd"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "objectKind",
+              "type": "select",
+              "label": "Object kind",
+              "labelI18n": {
+                "zh-CN": "\u5ba2\u4f53\u7c7b\u578b"
+              },
+              "options": [
+                {
+                  "value": "entity",
+                  "label": "Entity",
+                  "labelI18n": {
+                    "zh-CN": "\u5b9e\u4f53"
+                  }
+                },
+                {
+                  "value": "literal",
+                  "label": "Literal",
+                  "labelI18n": {
+                    "zh-CN": "\u5b57\u9762\u503c"
+                  }
+                }
+              ],
+              "defaultValue": "literal",
+              "readOnly": true
+            },
+            {
+              "key": "objectText",
+              "type": "text",
+              "label": "Object",
+              "labelI18n": {
+                "zh-CN": "\u5ba2\u4f53"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "status",
+              "type": "select",
+              "label": "Effective status",
+              "labelI18n": {
+                "zh-CN": "\u751f\u6548\u72b6\u6001"
+              },
+              "options": [
+                {
+                  "value": "OBSERVED",
+                  "label": "Observed",
+                  "labelI18n": {
+                    "zh-CN": "\u5df2\u89c2\u5bdf"
+                  }
+                },
+                {
+                  "value": "CLAIMED",
+                  "label": "Claimed",
+                  "labelI18n": {
+                    "zh-CN": "\u58f0\u79f0"
+                  }
+                },
+                {
+                  "value": "INFERRED",
+                  "label": "Inferred",
+                  "labelI18n": {
+                    "zh-CN": "\u63a8\u65ad"
+                  }
+                },
+                {
+                  "value": "CORROBORATED",
+                  "label": "Corroborated",
+                  "labelI18n": {
+                    "zh-CN": "\u4f50\u8bc1"
+                  }
+                },
+                {
+                  "value": "CONTRADICTED",
+                  "label": "Contradicted",
+                  "labelI18n": {
+                    "zh-CN": "\u77db\u76fe"
+                  }
+                },
+                {
+                  "value": "RETRACTED",
+                  "label": "Retracted",
+                  "labelI18n": {
+                    "zh-CN": "\u64a4\u56de"
+                  }
+                },
+                {
+                  "value": "UNRESOLVED",
+                  "label": "Unresolved",
+                  "labelI18n": {
+                    "zh-CN": "\u672a\u51b3"
+                  }
+                }
+              ],
+              "defaultValue": "UNRESOLVED",
+              "readOnly": true
+            },
+            {
+              "key": "initialStatus",
+              "type": "select",
+              "label": "Initial status",
+              "labelI18n": {
+                "zh-CN": "\u521d\u59cb\u72b6\u6001"
+              },
+              "options": [
+                {
+                  "value": "OBSERVED",
+                  "label": "Observed",
+                  "labelI18n": {
+                    "zh-CN": "\u5df2\u89c2\u5bdf"
+                  }
+                },
+                {
+                  "value": "CLAIMED",
+                  "label": "Claimed",
+                  "labelI18n": {
+                    "zh-CN": "\u58f0\u79f0"
+                  }
+                },
+                {
+                  "value": "INFERRED",
+                  "label": "Inferred",
+                  "labelI18n": {
+                    "zh-CN": "\u63a8\u65ad"
+                  }
+                },
+                {
+                  "value": "CORROBORATED",
+                  "label": "Corroborated",
+                  "labelI18n": {
+                    "zh-CN": "\u4f50\u8bc1"
+                  }
+                },
+                {
+                  "value": "CONTRADICTED",
+                  "label": "Contradicted",
+                  "labelI18n": {
+                    "zh-CN": "\u77db\u76fe"
+                  }
+                },
+                {
+                  "value": "RETRACTED",
+                  "label": "Retracted",
+                  "labelI18n": {
+                    "zh-CN": "\u64a4\u56de"
+                  }
+                },
+                {
+                  "value": "UNRESOLVED",
+                  "label": "Unresolved",
+                  "labelI18n": {
+                    "zh-CN": "\u672a\u51b3"
+                  }
+                }
+              ],
+              "defaultValue": "UNRESOLVED",
+              "readOnly": true
+            },
+            {
+              "key": "attribution",
+              "type": "select",
+              "label": "Attribution",
+              "labelI18n": {
+                "zh-CN": "\u5f52\u5c5e"
+              },
+              "options": [
+                {
+                  "value": "OBSERVATION",
+                  "label": "Observation",
+                  "labelI18n": {
+                    "zh-CN": "\u89c2\u5bdf"
+                  }
+                },
+                {
+                  "value": "NARRATOR",
+                  "label": "Narrator",
+                  "labelI18n": {
+                    "zh-CN": "\u53d9\u8ff0\u8005"
+                  }
+                },
+                {
+                  "value": "WITNESS_CLAIM",
+                  "label": "Witness claim",
+                  "labelI18n": {
+                    "zh-CN": "\u8bc1\u4eba\u58f0\u79f0"
+                  }
+                },
+                {
+                  "value": "READER_INFERENCE",
+                  "label": "Reader inference",
+                  "labelI18n": {
+                    "zh-CN": "\u8bfb\u8005\u63a8\u65ad"
+                  }
+                },
+                {
+                  "value": "LATER_CONFIRMATION",
+                  "label": "Later confirmation",
+                  "labelI18n": {
+                    "zh-CN": "\u540e\u7eed\u786e\u8ba4"
+                  }
+                }
+              ],
+              "defaultValue": "NARRATOR",
+              "readOnly": true
+            },
+            {
+              "key": "speakerId",
+              "type": "text",
+              "label": "Speaker identifier",
+              "labelI18n": {
+                "zh-CN": "\u8bf4\u8bdd\u8005\u6807\u8bc6"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "scopeId",
+              "type": "text",
+              "label": "Scope identifier",
+              "labelI18n": {
+                "zh-CN": "\u4f5c\u7528\u57df\u6807\u8bc6"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "firstReveal",
+              "type": "integer",
+              "label": "First reveal",
+              "labelI18n": {
+                "zh-CN": "\u9996\u6b21\u63ed\u793a"
+              },
+              "min": 0,
+              "max": 9007199254740991,
+              "readOnly": true
+            },
+            {
+              "key": "evidence",
+              "type": "markdown",
+              "label": "Visible evidence",
+              "labelI18n": {
+                "zh-CN": "\u53ef\u89c1\u8bc1\u636e"
+              },
+              "maxLength": 2000,
+              "readOnly": true
+            },
+            {
+              "key": "transitions",
+              "type": "textarea",
+              "label": "Visible transitions",
+              "labelI18n": {
+                "zh-CN": "\u53ef\u89c1\u72b6\u6001\u53d8\u66f4"
+              },
+              "maxLength": 2000,
+              "readOnly": true
+            },
+            {
+              "key": "summary",
+              "type": "markdown",
+              "label": "Summary",
+              "labelI18n": {
+                "zh-CN": "\u6458\u8981"
+              },
+              "maxLength": 2000,
+              "readOnly": true
+            }
+          ]
+        },
+        "defaultData": {
+          "title": "Assertion",
+          "assertionId": "",
+          "subjectId": "",
+          "subjectName": "",
+          "predicate": "",
+          "objectKind": "literal",
+          "objectText": "",
+          "status": "UNRESOLVED",
+          "initialStatus": "UNRESOLVED",
+          "attribution": "NARRATOR",
+          "speakerId": "",
+          "scopeId": "",
+          "firstReveal": 0,
+          "evidence": "",
+          "transitions": "",
+          "summary": ""
+        },
+        "renderer": {
+          "tier": "declarative",
+          "view": "key-value",
+          "fields": [
+            "assertionId",
+            "subjectId",
+            "subjectName",
+            "predicate",
+            "objectKind",
+            "objectText",
+            "status",
+            "initialStatus",
+            "attribution",
+            "speakerId",
+            "scopeId",
+            "firstReveal",
+            "evidence",
+            "transitions",
+            "summary"
+          ],
+          "readOnly": true
+        },
+        "exportCapabilities": [
+          {
+            "format": "markdown",
+            "kind": "semantic"
+          },
+          {
+            "format": "svg",
+            "kind": "static-frame"
+          },
+          {
+            "format": "png",
+            "kind": "snapshot"
+          },
+          {
+            "format": "json",
+            "kind": "semantic"
+          },
+          {
+            "format": "html",
+            "kind": "static-frame"
+          }
+        ],
+        "agentDescription": "Read-only projected Mixu narrative assertion. Status reflects only transitions visible at the projection horizon; later status changes and hidden evidence are absent.",
+        "agentReadableFields": [
+          "title",
+          "assertionId",
+          "subjectId",
+          "subjectName",
+          "predicate",
+          "objectKind",
+          "objectText",
+          "status",
+          "initialStatus",
+          "attribution",
+          "speakerId",
+          "scopeId",
+          "firstReveal",
+          "evidence",
+          "transitions",
+          "summary"
+        ],
+        "agentWritableFields": [],
+        "migrations": [],
+        "styleDefaults": {
+          "fill": "#fffbeb",
+          "stroke": "#b45309",
+          "textColor": "#0f172a",
+          "opacity": 1,
+          "strokeWidth": 1.5,
+          "fontSize": 14
+        },
+        "layoutHints": {
+          "defaultWidth": 300,
+          "defaultHeight": 166,
+          "minWidth": 200,
+          "minHeight": 96,
+          "resizable": true
+        },
+        "status": "stable"
+      },
+      {
+        "type": "mixu.event",
+        "typeVersion": 1,
+        "label": "Narrative Event",
+        "labelI18n": {
+          "zh-CN": "\u53d9\u4e8b\u4e8b\u4ef6"
+        },
+        "description": "Projected narrative event card with visible participants, story time, and evidence identifiers.",
+        "descriptionI18n": {
+          "zh-CN": "\u6295\u5f71\u540e\u7684\u53d9\u4e8b\u4e8b\u4ef6\u5361\u7247\uff0c\u5305\u542b\u53ef\u89c1\u53c2\u4e0e\u8005\u3001\u6545\u4e8b\u65f6\u95f4\u4e0e\u8bc1\u636e\u6807\u8bc6\u3002"
+        },
+        "category": "mixu-narrative",
+        "icon": "mixu-event",
+        "inputs": [
+          {
+            "id": "in",
+            "label": "Input",
+            "labelI18n": {
+              "zh-CN": "\u8f93\u5165"
+            },
+            "dataType": "mixu.event",
+            "multiple": true,
+            "description": "Incoming spoiler-safe projected references."
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "label": "Output",
+            "labelI18n": {
+              "zh-CN": "\u8f93\u51fa"
+            },
+            "dataType": "mixu.event",
+            "multiple": true,
+            "description": "Outgoing spoiler-safe projected references."
+          }
+        ],
+        "configSchema": {
+          "fields": [
+            {
+              "key": "title",
+              "type": "text",
+              "label": "Title",
+              "labelI18n": {
+                "zh-CN": "\u6807\u9898"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "eventId",
+              "type": "text",
+              "label": "Event identifier",
+              "labelI18n": {
+                "zh-CN": "\u4e8b\u4ef6\u6807\u8bc6"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "eventType",
+              "type": "select",
+              "label": "Event type",
+              "labelI18n": {
+                "zh-CN": "\u4e8b\u4ef6\u7c7b\u578b"
+              },
+              "options": [
+                {
+                  "value": "SCENE",
+                  "label": "Scene",
+                  "labelI18n": {
+                    "zh-CN": "\u573a\u666f"
+                  }
+                },
+                {
+                  "value": "DISCOVERY",
+                  "label": "Discovery",
+                  "labelI18n": {
+                    "zh-CN": "\u53d1\u73b0"
+                  }
+                },
+                {
+                  "value": "TESTIMONY",
+                  "label": "Testimony",
+                  "labelI18n": {
+                    "zh-CN": "\u8bc1\u8a00"
+                  }
+                },
+                {
+                  "value": "DEATH",
+                  "label": "Death",
+                  "labelI18n": {
+                    "zh-CN": "\u6b7b\u4ea1"
+                  }
+                },
+                {
+                  "value": "ARRIVAL",
+                  "label": "Arrival",
+                  "labelI18n": {
+                    "zh-CN": "\u5230\u8fbe"
+                  }
+                },
+                {
+                  "value": "DEPARTURE",
+                  "label": "Departure",
+                  "labelI18n": {
+                    "zh-CN": "\u79bb\u5f00"
+                  }
+                },
+                {
+                  "value": "OTHER",
+                  "label": "Other",
+                  "labelI18n": {
+                    "zh-CN": "\u5176\u4ed6"
+                  }
+                }
+              ],
+              "defaultValue": "OTHER",
+              "readOnly": true
+            },
+            {
+              "key": "scopeId",
+              "type": "text",
+              "label": "Scope identifier",
+              "labelI18n": {
+                "zh-CN": "\u4f5c\u7528\u57df\u6807\u8bc6"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "firstReveal",
+              "type": "integer",
+              "label": "First reveal",
+              "labelI18n": {
+                "zh-CN": "\u9996\u6b21\u63ed\u793a"
+              },
+              "min": 0,
+              "max": 9007199254740991,
+              "readOnly": true
+            },
+            {
+              "key": "participants",
+              "type": "textarea",
+              "label": "Visible participants",
+              "labelI18n": {
+                "zh-CN": "\u53ef\u89c1\u53c2\u4e0e\u8005"
+              },
+              "maxLength": 1000,
+              "readOnly": true
+            },
+            {
+              "key": "storyTime",
+              "type": "text",
+              "label": "Story time",
+              "labelI18n": {
+                "zh-CN": "\u6545\u4e8b\u65f6\u95f4"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "evidence",
+              "type": "textarea",
+              "label": "Visible evidence identifiers",
+              "labelI18n": {
+                "zh-CN": "\u53ef\u89c1\u8bc1\u636e\u6807\u8bc6"
+              },
+              "maxLength": 1000,
+              "readOnly": true
+            },
+            {
+              "key": "summary",
+              "type": "markdown",
+              "label": "Summary",
+              "labelI18n": {
+                "zh-CN": "\u6458\u8981"
+              },
+              "maxLength": 2000,
+              "readOnly": true
+            }
+          ]
+        },
+        "defaultData": {
+          "title": "Event",
+          "eventId": "",
+          "eventType": "OTHER",
+          "scopeId": "",
+          "firstReveal": 0,
+          "participants": "",
+          "storyTime": "",
+          "evidence": "",
+          "summary": ""
+        },
+        "renderer": {
+          "tier": "declarative",
+          "view": "key-value",
+          "fields": [
+            "eventId",
+            "eventType",
+            "scopeId",
+            "firstReveal",
+            "participants",
+            "storyTime",
+            "evidence",
+            "summary"
+          ],
+          "readOnly": true
+        },
+        "exportCapabilities": [
+          {
+            "format": "markdown",
+            "kind": "semantic"
+          },
+          {
+            "format": "svg",
+            "kind": "static-frame"
+          },
+          {
+            "format": "png",
+            "kind": "snapshot"
+          },
+          {
+            "format": "json",
+            "kind": "semantic"
+          },
+          {
+            "format": "html",
+            "kind": "static-frame"
+          }
+        ],
+        "agentDescription": "Read-only projected Mixu narrative event. Only participants and evidence anchors visible at the projection horizon are present.",
+        "agentReadableFields": [
+          "title",
+          "eventId",
+          "eventType",
+          "scopeId",
+          "firstReveal",
+          "participants",
+          "storyTime",
+          "evidence",
+          "summary"
+        ],
+        "agentWritableFields": [],
+        "migrations": [],
+        "styleDefaults": {
+          "fill": "#f5f3ff",
+          "stroke": "#7c3aed",
+          "textColor": "#0f172a",
+          "opacity": 1,
+          "strokeWidth": 1.5,
+          "fontSize": 14
+        },
+        "layoutHints": {
+          "defaultWidth": 280,
+          "defaultHeight": 132,
+          "minWidth": 180,
+          "minHeight": 72,
+          "resizable": true
+        },
+        "status": "stable"
+      },
+      {
+        "type": "mixu.overlay",
+        "typeVersion": 1,
+        "label": "Reader Overlay",
+        "labelI18n": {
+          "zh-CN": "\u8bfb\u8005\u8986\u76d6\u5c42"
+        },
+        "description": "Projected private reader overlay card for visible narrative targets with a sanitized payload summary.",
+        "descriptionI18n": {
+          "zh-CN": "\u6295\u5f71\u540e\u7684\u79c1\u6709\u8bfb\u8005\u8986\u76d6\u5c42\u5361\u7247\uff0c\u7528\u4e8e\u53ef\u89c1\u53d9\u4e8b\u76ee\u6807\u5e76\u63d0\u4f9b\u7ecf\u8fc7\u6e05\u7406\u7684\u8d1f\u8f7d\u6458\u8981\u3002"
+        },
+        "category": "mixu-narrative",
+        "icon": "mixu-overlay",
+        "inputs": [
+          {
+            "id": "in",
+            "label": "Input",
+            "labelI18n": {
+              "zh-CN": "\u8f93\u5165"
+            },
+            "dataType": "mixu.overlay",
+            "multiple": true,
+            "description": "Incoming spoiler-safe projected references."
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "label": "Output",
+            "labelI18n": {
+              "zh-CN": "\u8f93\u51fa"
+            },
+            "dataType": "mixu.overlay",
+            "multiple": true,
+            "description": "Outgoing spoiler-safe projected references."
+          }
+        ],
+        "configSchema": {
+          "fields": [
+            {
+              "key": "title",
+              "type": "text",
+              "label": "Title",
+              "labelI18n": {
+                "zh-CN": "\u6807\u9898"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "overlayId",
+              "type": "text",
+              "label": "Overlay identifier",
+              "labelI18n": {
+                "zh-CN": "\u8986\u76d6\u5c42\u6807\u8bc6"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "targetType",
+              "type": "select",
+              "label": "Target type",
+              "labelI18n": {
+                "zh-CN": "\u76ee\u6807\u7c7b\u578b"
+              },
+              "options": [
+                {
+                  "value": "ENTITY",
+                  "label": "Entity",
+                  "labelI18n": {
+                    "zh-CN": "\u5b9e\u4f53"
+                  }
+                },
+                {
+                  "value": "ASSERTION",
+                  "label": "Assertion",
+                  "labelI18n": {
+                    "zh-CN": "\u65ad\u8a00"
+                  }
+                },
+                {
+                  "value": "EVENT",
+                  "label": "Event",
+                  "labelI18n": {
+                    "zh-CN": "\u4e8b\u4ef6"
+                  }
+                },
+                {
+                  "value": "EDGE",
+                  "label": "Identity link edge",
+                  "labelI18n": {
+                    "zh-CN": "\u8eab\u4efd\u94fe\u63a5\u8fb9"
+                  }
+                }
+              ],
+              "defaultValue": "ENTITY",
+              "readOnly": true
+            },
+            {
+              "key": "targetId",
+              "type": "text",
+              "label": "Target identifier",
+              "labelI18n": {
+                "zh-CN": "\u76ee\u6807\u6807\u8bc6"
+              },
+              "maxLength": 512,
+              "readOnly": true
+            },
+            {
+              "key": "overlayKind",
+              "type": "select",
+              "label": "Overlay kind",
+              "labelI18n": {
+                "zh-CN": "\u8986\u76d6\u5c42\u7c7b\u578b"
+              },
+              "options": [
+                {
+                  "value": "COLOR",
+                  "label": "Color",
+                  "labelI18n": {
+                    "zh-CN": "\u989c\u8272"
+                  }
+                },
+                {
+                  "value": "ALIAS",
+                  "label": "Alias",
+                  "labelI18n": {
+                    "zh-CN": "\u522b\u540d"
+                  }
+                },
+                {
+                  "value": "NOTE",
+                  "label": "Note",
+                  "labelI18n": {
+                    "zh-CN": "\u7b14\u8bb0"
+                  }
+                },
+                {
+                  "value": "HYPOTHESIS_EDGE",
+                  "label": "Hypothesis edge",
+                  "labelI18n": {
+                    "zh-CN": "\u5047\u8bbe\u8fb9"
+                  }
+                },
+                {
+                  "value": "CORRECTION",
+                  "label": "Correction",
+                  "labelI18n": {
+                    "zh-CN": "\u66f4\u6b63"
+                  }
+                }
+              ],
+              "defaultValue": "NOTE",
+              "readOnly": true
+            },
+            {
+              "key": "visibility",
+              "type": "select",
+              "label": "Visibility",
+              "labelI18n": {
+                "zh-CN": "\u53ef\u89c1\u6027"
+              },
+              "options": [
+                {
+                  "value": "ALWAYS",
+                  "label": "Always",
+                  "labelI18n": {
+                    "zh-CN": "\u59cb\u7ec8"
+                  }
+                },
+                {
+                  "value": "FROM_CREATION",
+                  "label": "From creation",
+                  "labelI18n": {
+                    "zh-CN": "\u521b\u5efa\u540e"
+                  }
+                }
+              ],
+              "defaultValue": "FROM_CREATION",
+              "readOnly": true
+            },
+            {
+              "key": "createdAtReveal",
+              "type": "integer",
+              "label": "Created at reveal",
+              "labelI18n": {
+                "zh-CN": "\u521b\u5efa\u63ed\u793a\u5e8f\u53f7"
+              },
+              "min": 0,
+              "max": 9007199254740991,
+              "readOnly": true
+            },
+            {
+              "key": "payloadSummary",
+              "type": "markdown",
+              "label": "Payload summary",
+              "labelI18n": {
+                "zh-CN": "\u8d1f\u8f7d\u6458\u8981"
+              },
+              "maxLength": 2000,
+              "readOnly": true
+            },
+            {
+              "key": "summary",
+              "type": "markdown",
+              "label": "Summary",
+              "labelI18n": {
+                "zh-CN": "\u6458\u8981"
+              },
+              "maxLength": 2000,
+              "readOnly": true
+            }
+          ]
+        },
+        "defaultData": {
+          "title": "Overlay",
+          "overlayId": "",
+          "targetType": "ENTITY",
+          "targetId": "",
+          "overlayKind": "NOTE",
+          "visibility": "FROM_CREATION",
+          "createdAtReveal": 0,
+          "payloadSummary": "",
+          "summary": ""
+        },
+        "renderer": {
+          "tier": "declarative",
+          "view": "key-value",
+          "fields": [
+            "overlayId",
+            "targetType",
+            "targetId",
+            "overlayKind",
+            "visibility",
+            "createdAtReveal",
+            "payloadSummary",
+            "summary"
+          ],
+          "readOnly": true
+        },
+        "exportCapabilities": [
+          {
+            "format": "markdown",
+            "kind": "semantic"
+          },
+          {
+            "format": "svg",
+            "kind": "static-frame"
+          },
+          {
+            "format": "png",
+            "kind": "snapshot"
+          },
+          {
+            "format": "json",
+            "kind": "semantic"
+          },
+          {
+            "format": "html",
+            "kind": "static-frame"
+          }
+        ],
+        "agentDescription": "Read-only projected Mixu reader overlay. Targets and payload fields are limited to overlays visible at the projection horizon.",
+        "agentReadableFields": [
+          "title",
+          "overlayId",
+          "targetType",
+          "targetId",
+          "overlayKind",
+          "visibility",
+          "createdAtReveal",
+          "payloadSummary",
+          "summary"
+        ],
+        "agentWritableFields": [],
+        "migrations": [],
+        "styleDefaults": {
+          "fill": "#fdf2f8",
+          "stroke": "#db2777",
+          "textColor": "#0f172a",
+          "opacity": 1,
+          "strokeWidth": 1.5,
+          "fontSize": 14
+        },
+        "layoutHints": {
+          "defaultWidth": 280,
+          "defaultHeight": 130,
+          "minWidth": 180,
+          "minHeight": 72,
+          "resizable": true
+        },
+        "status": "stable"
       }
     ]
   }

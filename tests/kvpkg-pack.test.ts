@@ -469,6 +469,155 @@ describe("Deterministic .kvpkg Bundling & Pinning Verification", () => {
       {
         ...baseManifest,
         contributes: {
+          fileViewers: [
+            {
+              id: "viewer",
+              label: "Viewer",
+              extensions: [".json"],
+              panelKind: "canvas-projection",
+              projection: { timeoutMs: 50 },
+            },
+          ],
+        },
+      },
+      /timeoutMs must be an integer between 100 and 30000/,
+    );
+    expectInvalid(
+      {
+        ...baseManifest,
+        contributes: {
+          fileViewers: [
+            {
+              id: "viewer",
+              label: "Viewer",
+              extensions: [".json"],
+              panelKind: "canvas-projection",
+              projection: { unknown: true },
+            },
+          ],
+        },
+      },
+      /contains unknown property: unknown/,
+    );
+    expectInvalid(
+      {
+        ...baseManifest,
+        capabilities: ["vault:read", "ui:panel"],
+        contributes: {
+          canvasNodes: [
+            {
+              type: "note",
+              typeVersion: 1,
+              label: "Reserved",
+              category: "test",
+              icon: "note",
+              inputs: [],
+              outputs: [],
+              configSchema: { fields: [] },
+              defaultData: {},
+              renderer: { tier: "declarative", view: "key-value" },
+              exportCapabilities: [{ format: "markdown", kind: "semantic" }],
+              agentDescription: "Reserved type.",
+            },
+          ],
+        },
+      },
+      /reserved for bundled Canvas nodes/,
+    );
+    expectInvalid(
+      {
+        ...baseManifest,
+        contributes: {
+          canvasNodes: [
+            {
+              type: "test.node",
+              typeVersion: 1,
+              label: "Node",
+              category: "test",
+              icon: "node",
+              inputs: [],
+              outputs: [],
+              configSchema: { fields: [] },
+              defaultData: {},
+              renderer: { tier: "trusted" },
+              exportCapabilities: [{ format: "markdown", kind: "semantic" }],
+              agentDescription: "Trusted renderer.",
+            },
+          ],
+        },
+      },
+      /requires declaring the "ui:panel" capability/,
+    );
+    expectInvalid(
+      {
+        ...baseManifest,
+        capabilities: ["vault:read", "ui:panel"],
+        contributes: {
+          canvasNodes: [
+            {
+              type: "test.node",
+              typeVersion: 1,
+              label: "Node",
+              category: "test",
+              icon: "node",
+              inputs: [],
+              outputs: [],
+              configSchema: { fields: [] },
+              defaultData: {},
+              renderer: { tier: "trusted" },
+              exportCapabilities: [{ format: "markdown", kind: "semantic" }],
+              agentDescription: "Trusted renderer.",
+            },
+          ],
+        },
+      },
+      /tier "trusted" is not permitted/,
+    );
+    const validProjectionManifest = parseAndValidateKvpkgManifest(
+      new TextEncoder().encode(
+        JSON.stringify({
+          ...baseManifest,
+          capabilities: ["vault:read", "ui:panel"],
+          contributes: {
+            fileViewers: [
+              {
+                id: "viewer",
+                label: "Canvas Projection",
+                extensions: [".json"],
+                panelKind: "canvas-projection",
+                readOnly: true,
+                projection: {
+                  method: "canvas.project",
+                  timeoutMs: 10_000,
+                  maxPayloadBytes: 4_194_304,
+                },
+              },
+            ],
+            canvasNodes: [
+              {
+                type: "test.node",
+                typeVersion: 1,
+                label: "Node",
+                category: "test",
+                icon: "node",
+                inputs: [],
+                outputs: [],
+                configSchema: { fields: [] },
+                defaultData: {},
+                renderer: { tier: "declarative", view: "key-value" },
+                exportCapabilities: [{ format: "markdown", kind: "semantic" }],
+                agentDescription: "Projected test node.",
+              },
+            ],
+          },
+        }),
+      ),
+    );
+    expect(validProjectionManifest.id).toBe("official.test-plugin");
+    expectInvalid(
+      {
+        ...baseManifest,
+        contributes: {
           ingestors: [
             {
               id: "md",

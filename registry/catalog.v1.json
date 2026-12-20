@@ -137,8 +137,8 @@
       "localManifestPath": "plugins/official/mixu-narrative/manifest.json",
       "manifestUrl": "https://plugins.kveria.com/manifests/official.mixu-narrative/0.1.0/manifest.json",
       "bundleUrl": "https://plugins.kveria.com/bundles/official.mixu-narrative/0.1.0/official.mixu-narrative-0.1.0.kvpkg",
-      "manifest_sha256": "601b4e592be0da782822f8faab5d269097824576b132609d33f6412d598b0b63",
-      "bundle_sha256": "541e775ea4cdc6a16a145a24e8cedca92305b34609dc086d79c97fa9bd4d4ce9",
+      "manifest_sha256": "68d88ce69489939a33185cb17528408f24d04f858a722f545ae0da995e925d0a",
+      "bundle_sha256": "387d4d2885ddd37bc7d419afc9032029b49753a2b00d7d117ca4e1da784d1510",
       "contributions": {
         "fileViewers": [
           {
@@ -149,9 +149,13 @@
               "application/vnd.mixu.narrative-graph+json",
               "application/json"
             ],
-            "panelKind": "custom-panel",
+            "panelKind": "canvas-projection",
             "readOnly": true,
-            "method": "viewer.render"
+            "projection": {
+              "method": "canvas.project",
+              "timeoutMs": 10000,
+              "maxPayloadBytes": 4194304
+            }
           }
         ],
         "tools": [
@@ -220,6 +224,1539 @@
             "operationKind": "vault_read",
             "requiresApproval": false,
             "method": "tool.execute"
+          }
+        ],
+        "canvasNodes": [
+          {
+            "type": "mixu.scope",
+            "typeVersion": 1,
+            "label": "Narrative Scope",
+            "labelI18n": {
+              "zh-CN": "叙事作用域"
+            },
+            "description": "Projected visible narrative scope frame card with reveal-safe metadata.",
+            "descriptionI18n": {
+              "zh-CN": "投影后的可见叙事作用域卡片，包含符合剧透边界的元数据。"
+            },
+            "category": "mixu-narrative",
+            "icon": "mixu-scope",
+            "inputs": [],
+            "outputs": [
+              {
+                "id": "out",
+                "label": "Output",
+                "labelI18n": {
+                  "zh-CN": "输出"
+                },
+                "dataType": "mixu.scope",
+                "multiple": true,
+                "description": "Outgoing spoiler-safe projected references."
+              }
+            ],
+            "configSchema": {
+              "fields": [
+                {
+                  "key": "title",
+                  "type": "text",
+                  "label": "Title",
+                  "labelI18n": {
+                    "zh-CN": "标题"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "scopeId",
+                  "type": "text",
+                  "label": "Scope identifier",
+                  "labelI18n": {
+                    "zh-CN": "作用域标识"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "scopeKind",
+                  "type": "select",
+                  "label": "Scope kind",
+                  "labelI18n": {
+                    "zh-CN": "作用域类型"
+                  },
+                  "options": [
+                    {
+                      "value": "main",
+                      "label": "Main",
+                      "labelI18n": {
+                        "zh-CN": "主线"
+                      }
+                    },
+                    {
+                      "value": "inner",
+                      "label": "Inner",
+                      "labelI18n": {
+                        "zh-CN": "内嵌"
+                      }
+                    },
+                    {
+                      "value": "ref",
+                      "label": "Reference",
+                      "labelI18n": {
+                        "zh-CN": "引用"
+                      }
+                    },
+                    {
+                      "value": "loop",
+                      "label": "Loop",
+                      "labelI18n": {
+                        "zh-CN": "循环"
+                      }
+                    },
+                    {
+                      "value": "world",
+                      "label": "World",
+                      "labelI18n": {
+                        "zh-CN": "世界"
+                      }
+                    },
+                    {
+                      "value": "theory",
+                      "label": "Theory",
+                      "labelI18n": {
+                        "zh-CN": "理论"
+                      }
+                    },
+                    {
+                      "value": "strand",
+                      "label": "Strand",
+                      "labelI18n": {
+                        "zh-CN": "分支"
+                      }
+                    },
+                    {
+                      "value": "case",
+                      "label": "Case",
+                      "labelI18n": {
+                        "zh-CN": "案件"
+                      }
+                    }
+                  ],
+                  "defaultValue": "main",
+                  "readOnly": true
+                },
+                {
+                  "key": "status",
+                  "type": "select",
+                  "label": "Status",
+                  "labelI18n": {
+                    "zh-CN": "状态"
+                  },
+                  "options": [
+                    {
+                      "value": "active",
+                      "label": "Active",
+                      "labelI18n": {
+                        "zh-CN": "进行"
+                      }
+                    },
+                    {
+                      "value": "popped",
+                      "label": "Popped",
+                      "labelI18n": {
+                        "zh-CN": "退出"
+                      }
+                    },
+                    {
+                      "value": "merged",
+                      "label": "Merged",
+                      "labelI18n": {
+                        "zh-CN": "合并"
+                      }
+                    },
+                    {
+                      "value": "refuted",
+                      "label": "Refuted",
+                      "labelI18n": {
+                        "zh-CN": "反驳"
+                      }
+                    },
+                    {
+                      "value": "open",
+                      "label": "Open",
+                      "labelI18n": {
+                        "zh-CN": "开放"
+                      }
+                    }
+                  ],
+                  "defaultValue": "open",
+                  "readOnly": true
+                },
+                {
+                  "key": "firstReveal",
+                  "type": "integer",
+                  "label": "First reveal",
+                  "labelI18n": {
+                    "zh-CN": "首次揭示"
+                  },
+                  "min": 0,
+                  "max": 9007199254740991,
+                  "readOnly": true
+                },
+                {
+                  "key": "parentScopeId",
+                  "type": "text",
+                  "label": "Parent scope",
+                  "labelI18n": {
+                    "zh-CN": "父作用域"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "summary",
+                  "type": "markdown",
+                  "label": "Summary",
+                  "labelI18n": {
+                    "zh-CN": "摘要"
+                  },
+                  "maxLength": 2000,
+                  "readOnly": true
+                }
+              ]
+            },
+            "defaultData": {
+              "title": "Scope",
+              "scopeId": "",
+              "scopeKind": "main",
+              "status": "open",
+              "firstReveal": 0,
+              "parentScopeId": "",
+              "summary": ""
+            },
+            "renderer": {
+              "tier": "declarative",
+              "view": "key-value",
+              "fields": [
+                "scopeId",
+                "scopeKind",
+                "status",
+                "firstReveal",
+                "parentScopeId",
+                "summary"
+              ],
+              "readOnly": true
+            },
+            "exportCapabilities": [
+              {
+                "format": "markdown",
+                "kind": "semantic"
+              },
+              {
+                "format": "svg",
+                "kind": "static-frame"
+              },
+              {
+                "format": "png",
+                "kind": "snapshot"
+              },
+              {
+                "format": "json",
+                "kind": "semantic"
+              },
+              {
+                "format": "html",
+                "kind": "static-frame"
+              }
+            ],
+            "agentDescription": "Read-only projected Mixu narrative scope card. Agents may read scope metadata; scope visibility depends on the host reveal horizon at projection time.",
+            "agentReadableFields": [
+              "title",
+              "scopeId",
+              "scopeKind",
+              "status",
+              "firstReveal",
+              "parentScopeId",
+              "summary"
+            ],
+            "agentWritableFields": [],
+            "migrations": [],
+            "styleDefaults": {
+              "fill": "#ecfeff",
+              "stroke": "#0891b2",
+              "textColor": "#0f172a",
+              "opacity": 1,
+              "strokeWidth": 1.5,
+              "fontSize": 14
+            },
+            "layoutHints": {
+              "defaultWidth": 280,
+              "defaultHeight": 112,
+              "minWidth": 180,
+              "minHeight": 72,
+              "resizable": true
+            },
+            "status": "stable"
+          },
+          {
+            "type": "mixu.entity",
+            "typeVersion": 1,
+            "label": "Narrative Entity",
+            "labelI18n": {
+              "zh-CN": "叙事实体"
+            },
+            "description": "Spoiler-safe projected narrative entity card with visible names and resolved identity.",
+            "descriptionI18n": {
+              "zh-CN": "符合剧透边界的叙事实体卡片，展示可见名称与解析身份。"
+            },
+            "category": "mixu-narrative",
+            "icon": "mixu-entity",
+            "inputs": [
+              {
+                "id": "in",
+                "label": "Input",
+                "labelI18n": {
+                  "zh-CN": "输入"
+                },
+                "dataType": "mixu.entity",
+                "multiple": true,
+                "description": "Incoming spoiler-safe projected references."
+              }
+            ],
+            "outputs": [
+              {
+                "id": "out",
+                "label": "Output",
+                "labelI18n": {
+                  "zh-CN": "输出"
+                },
+                "dataType": "mixu.entity",
+                "multiple": true,
+                "description": "Outgoing spoiler-safe projected references."
+              }
+            ],
+            "configSchema": {
+              "fields": [
+                {
+                  "key": "title",
+                  "type": "text",
+                  "label": "Title",
+                  "labelI18n": {
+                    "zh-CN": "标题"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "entityId",
+                  "type": "text",
+                  "label": "Entity identifier",
+                  "labelI18n": {
+                    "zh-CN": "实体标识"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "entityType",
+                  "type": "select",
+                  "label": "Entity type",
+                  "labelI18n": {
+                    "zh-CN": "实体类型"
+                  },
+                  "options": [
+                    {
+                      "value": "PERSON",
+                      "label": "Person",
+                      "labelI18n": {
+                        "zh-CN": "人物"
+                      }
+                    },
+                    {
+                      "value": "PERSONA",
+                      "label": "Persona",
+                      "labelI18n": {
+                        "zh-CN": "化身"
+                      }
+                    },
+                    {
+                      "value": "LOCATION",
+                      "label": "Location",
+                      "labelI18n": {
+                        "zh-CN": "地点"
+                      }
+                    },
+                    {
+                      "value": "ORGANIZATION",
+                      "label": "Organization",
+                      "labelI18n": {
+                        "zh-CN": "组织"
+                      }
+                    },
+                    {
+                      "value": "OBJECT",
+                      "label": "Object",
+                      "labelI18n": {
+                        "zh-CN": "物件"
+                      }
+                    },
+                    {
+                      "value": "TEXT_WORK",
+                      "label": "Text work",
+                      "labelI18n": {
+                        "zh-CN": "文本作品"
+                      }
+                    },
+                    {
+                      "value": "MOTIF",
+                      "label": "Motif",
+                      "labelI18n": {
+                        "zh-CN": "母题"
+                      }
+                    }
+                  ],
+                  "defaultValue": "PERSON",
+                  "readOnly": true
+                },
+                {
+                  "key": "scopeId",
+                  "type": "text",
+                  "label": "Scope identifier",
+                  "labelI18n": {
+                    "zh-CN": "作用域标识"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "firstReveal",
+                  "type": "integer",
+                  "label": "First reveal",
+                  "labelI18n": {
+                    "zh-CN": "首次揭示"
+                  },
+                  "min": 0,
+                  "max": 9007199254740991,
+                  "readOnly": true
+                },
+                {
+                  "key": "resolvedEntityId",
+                  "type": "text",
+                  "label": "Resolved identity",
+                  "labelI18n": {
+                    "zh-CN": "解析身份"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "names",
+                  "type": "textarea",
+                  "label": "Visible names",
+                  "labelI18n": {
+                    "zh-CN": "可见名称"
+                  },
+                  "maxLength": 1000,
+                  "readOnly": true
+                },
+                {
+                  "key": "summary",
+                  "type": "markdown",
+                  "label": "Summary",
+                  "labelI18n": {
+                    "zh-CN": "摘要"
+                  },
+                  "maxLength": 2000,
+                  "readOnly": true
+                }
+              ]
+            },
+            "defaultData": {
+              "title": "Entity",
+              "entityId": "",
+              "entityType": "PERSON",
+              "scopeId": "",
+              "firstReveal": 0,
+              "resolvedEntityId": "",
+              "names": "",
+              "summary": ""
+            },
+            "renderer": {
+              "tier": "declarative",
+              "view": "key-value",
+              "fields": [
+                "entityId",
+                "entityType",
+                "scopeId",
+                "firstReveal",
+                "resolvedEntityId",
+                "names",
+                "summary"
+              ],
+              "readOnly": true
+            },
+            "exportCapabilities": [
+              {
+                "format": "markdown",
+                "kind": "semantic"
+              },
+              {
+                "format": "svg",
+                "kind": "static-frame"
+              },
+              {
+                "format": "png",
+                "kind": "snapshot"
+              },
+              {
+                "format": "json",
+                "kind": "semantic"
+              },
+              {
+                "format": "html",
+                "kind": "static-frame"
+              }
+            ],
+            "agentDescription": "Read-only projected Mixu narrative entity card. Only names and identity resolution visible at the projection horizon are present.",
+            "agentReadableFields": [
+              "title",
+              "entityId",
+              "entityType",
+              "scopeId",
+              "firstReveal",
+              "resolvedEntityId",
+              "names",
+              "summary"
+            ],
+            "agentWritableFields": [],
+            "migrations": [],
+            "styleDefaults": {
+              "fill": "#eff6ff",
+              "stroke": "#2563eb",
+              "textColor": "#0f172a",
+              "opacity": 1,
+              "strokeWidth": 1.5,
+              "fontSize": 14
+            },
+            "layoutHints": {
+              "defaultWidth": 260,
+              "defaultHeight": 118,
+              "minWidth": 180,
+              "minHeight": 72,
+              "resizable": true
+            },
+            "status": "stable"
+          },
+          {
+            "type": "mixu.assertion",
+            "typeVersion": 1,
+            "label": "Narrative Assertion",
+            "labelI18n": {
+              "zh-CN": "叙事断言"
+            },
+            "description": "Projected narrative assertion with effective epistemic status, evidence summary, and visible transitions.",
+            "descriptionI18n": {
+              "zh-CN": "投影后的叙事断言，包含生效认知状态、证据摘要与可见状态变更。"
+            },
+            "category": "mixu-narrative",
+            "icon": "mixu-assertion",
+            "inputs": [
+              {
+                "id": "in",
+                "label": "Input",
+                "labelI18n": {
+                  "zh-CN": "输入"
+                },
+                "dataType": "mixu.assertion",
+                "multiple": true,
+                "description": "Incoming spoiler-safe projected references."
+              }
+            ],
+            "outputs": [
+              {
+                "id": "out",
+                "label": "Output",
+                "labelI18n": {
+                  "zh-CN": "输出"
+                },
+                "dataType": "mixu.assertion",
+                "multiple": true,
+                "description": "Outgoing spoiler-safe projected references."
+              }
+            ],
+            "configSchema": {
+              "fields": [
+                {
+                  "key": "title",
+                  "type": "text",
+                  "label": "Title",
+                  "labelI18n": {
+                    "zh-CN": "标题"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "assertionId",
+                  "type": "text",
+                  "label": "Assertion identifier",
+                  "labelI18n": {
+                    "zh-CN": "断言标识"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "subjectId",
+                  "type": "text",
+                  "label": "Subject identifier",
+                  "labelI18n": {
+                    "zh-CN": "主体标识"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "subjectName",
+                  "type": "text",
+                  "label": "Subject name",
+                  "labelI18n": {
+                    "zh-CN": "主体名称"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "predicate",
+                  "type": "text",
+                  "label": "Predicate",
+                  "labelI18n": {
+                    "zh-CN": "谓词"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "objectKind",
+                  "type": "select",
+                  "label": "Object kind",
+                  "labelI18n": {
+                    "zh-CN": "客体类型"
+                  },
+                  "options": [
+                    {
+                      "value": "entity",
+                      "label": "Entity",
+                      "labelI18n": {
+                        "zh-CN": "实体"
+                      }
+                    },
+                    {
+                      "value": "literal",
+                      "label": "Literal",
+                      "labelI18n": {
+                        "zh-CN": "字面值"
+                      }
+                    }
+                  ],
+                  "defaultValue": "literal",
+                  "readOnly": true
+                },
+                {
+                  "key": "objectText",
+                  "type": "text",
+                  "label": "Object",
+                  "labelI18n": {
+                    "zh-CN": "客体"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "status",
+                  "type": "select",
+                  "label": "Effective status",
+                  "labelI18n": {
+                    "zh-CN": "生效状态"
+                  },
+                  "options": [
+                    {
+                      "value": "OBSERVED",
+                      "label": "Observed",
+                      "labelI18n": {
+                        "zh-CN": "已观察"
+                      }
+                    },
+                    {
+                      "value": "CLAIMED",
+                      "label": "Claimed",
+                      "labelI18n": {
+                        "zh-CN": "声称"
+                      }
+                    },
+                    {
+                      "value": "INFERRED",
+                      "label": "Inferred",
+                      "labelI18n": {
+                        "zh-CN": "推断"
+                      }
+                    },
+                    {
+                      "value": "CORROBORATED",
+                      "label": "Corroborated",
+                      "labelI18n": {
+                        "zh-CN": "佐证"
+                      }
+                    },
+                    {
+                      "value": "CONTRADICTED",
+                      "label": "Contradicted",
+                      "labelI18n": {
+                        "zh-CN": "矛盾"
+                      }
+                    },
+                    {
+                      "value": "RETRACTED",
+                      "label": "Retracted",
+                      "labelI18n": {
+                        "zh-CN": "撤回"
+                      }
+                    },
+                    {
+                      "value": "UNRESOLVED",
+                      "label": "Unresolved",
+                      "labelI18n": {
+                        "zh-CN": "未决"
+                      }
+                    }
+                  ],
+                  "defaultValue": "UNRESOLVED",
+                  "readOnly": true
+                },
+                {
+                  "key": "initialStatus",
+                  "type": "select",
+                  "label": "Initial status",
+                  "labelI18n": {
+                    "zh-CN": "初始状态"
+                  },
+                  "options": [
+                    {
+                      "value": "OBSERVED",
+                      "label": "Observed",
+                      "labelI18n": {
+                        "zh-CN": "已观察"
+                      }
+                    },
+                    {
+                      "value": "CLAIMED",
+                      "label": "Claimed",
+                      "labelI18n": {
+                        "zh-CN": "声称"
+                      }
+                    },
+                    {
+                      "value": "INFERRED",
+                      "label": "Inferred",
+                      "labelI18n": {
+                        "zh-CN": "推断"
+                      }
+                    },
+                    {
+                      "value": "CORROBORATED",
+                      "label": "Corroborated",
+                      "labelI18n": {
+                        "zh-CN": "佐证"
+                      }
+                    },
+                    {
+                      "value": "CONTRADICTED",
+                      "label": "Contradicted",
+                      "labelI18n": {
+                        "zh-CN": "矛盾"
+                      }
+                    },
+                    {
+                      "value": "RETRACTED",
+                      "label": "Retracted",
+                      "labelI18n": {
+                        "zh-CN": "撤回"
+                      }
+                    },
+                    {
+                      "value": "UNRESOLVED",
+                      "label": "Unresolved",
+                      "labelI18n": {
+                        "zh-CN": "未决"
+                      }
+                    }
+                  ],
+                  "defaultValue": "UNRESOLVED",
+                  "readOnly": true
+                },
+                {
+                  "key": "attribution",
+                  "type": "select",
+                  "label": "Attribution",
+                  "labelI18n": {
+                    "zh-CN": "归属"
+                  },
+                  "options": [
+                    {
+                      "value": "OBSERVATION",
+                      "label": "Observation",
+                      "labelI18n": {
+                        "zh-CN": "观察"
+                      }
+                    },
+                    {
+                      "value": "NARRATOR",
+                      "label": "Narrator",
+                      "labelI18n": {
+                        "zh-CN": "叙述者"
+                      }
+                    },
+                    {
+                      "value": "WITNESS_CLAIM",
+                      "label": "Witness claim",
+                      "labelI18n": {
+                        "zh-CN": "证人声称"
+                      }
+                    },
+                    {
+                      "value": "READER_INFERENCE",
+                      "label": "Reader inference",
+                      "labelI18n": {
+                        "zh-CN": "读者推断"
+                      }
+                    },
+                    {
+                      "value": "LATER_CONFIRMATION",
+                      "label": "Later confirmation",
+                      "labelI18n": {
+                        "zh-CN": "后续确认"
+                      }
+                    }
+                  ],
+                  "defaultValue": "NARRATOR",
+                  "readOnly": true
+                },
+                {
+                  "key": "speakerId",
+                  "type": "text",
+                  "label": "Speaker identifier",
+                  "labelI18n": {
+                    "zh-CN": "说话者标识"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "scopeId",
+                  "type": "text",
+                  "label": "Scope identifier",
+                  "labelI18n": {
+                    "zh-CN": "作用域标识"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "firstReveal",
+                  "type": "integer",
+                  "label": "First reveal",
+                  "labelI18n": {
+                    "zh-CN": "首次揭示"
+                  },
+                  "min": 0,
+                  "max": 9007199254740991,
+                  "readOnly": true
+                },
+                {
+                  "key": "evidence",
+                  "type": "markdown",
+                  "label": "Visible evidence",
+                  "labelI18n": {
+                    "zh-CN": "可见证据"
+                  },
+                  "maxLength": 2000,
+                  "readOnly": true
+                },
+                {
+                  "key": "transitions",
+                  "type": "textarea",
+                  "label": "Visible transitions",
+                  "labelI18n": {
+                    "zh-CN": "可见状态变更"
+                  },
+                  "maxLength": 2000,
+                  "readOnly": true
+                },
+                {
+                  "key": "summary",
+                  "type": "markdown",
+                  "label": "Summary",
+                  "labelI18n": {
+                    "zh-CN": "摘要"
+                  },
+                  "maxLength": 2000,
+                  "readOnly": true
+                }
+              ]
+            },
+            "defaultData": {
+              "title": "Assertion",
+              "assertionId": "",
+              "subjectId": "",
+              "subjectName": "",
+              "predicate": "",
+              "objectKind": "literal",
+              "objectText": "",
+              "status": "UNRESOLVED",
+              "initialStatus": "UNRESOLVED",
+              "attribution": "NARRATOR",
+              "speakerId": "",
+              "scopeId": "",
+              "firstReveal": 0,
+              "evidence": "",
+              "transitions": "",
+              "summary": ""
+            },
+            "renderer": {
+              "tier": "declarative",
+              "view": "key-value",
+              "fields": [
+                "assertionId",
+                "subjectId",
+                "subjectName",
+                "predicate",
+                "objectKind",
+                "objectText",
+                "status",
+                "initialStatus",
+                "attribution",
+                "speakerId",
+                "scopeId",
+                "firstReveal",
+                "evidence",
+                "transitions",
+                "summary"
+              ],
+              "readOnly": true
+            },
+            "exportCapabilities": [
+              {
+                "format": "markdown",
+                "kind": "semantic"
+              },
+              {
+                "format": "svg",
+                "kind": "static-frame"
+              },
+              {
+                "format": "png",
+                "kind": "snapshot"
+              },
+              {
+                "format": "json",
+                "kind": "semantic"
+              },
+              {
+                "format": "html",
+                "kind": "static-frame"
+              }
+            ],
+            "agentDescription": "Read-only projected Mixu narrative assertion. Status reflects only transitions visible at the projection horizon; later status changes and hidden evidence are absent.",
+            "agentReadableFields": [
+              "title",
+              "assertionId",
+              "subjectId",
+              "subjectName",
+              "predicate",
+              "objectKind",
+              "objectText",
+              "status",
+              "initialStatus",
+              "attribution",
+              "speakerId",
+              "scopeId",
+              "firstReveal",
+              "evidence",
+              "transitions",
+              "summary"
+            ],
+            "agentWritableFields": [],
+            "migrations": [],
+            "styleDefaults": {
+              "fill": "#fffbeb",
+              "stroke": "#b45309",
+              "textColor": "#0f172a",
+              "opacity": 1,
+              "strokeWidth": 1.5,
+              "fontSize": 14
+            },
+            "layoutHints": {
+              "defaultWidth": 300,
+              "defaultHeight": 166,
+              "minWidth": 200,
+              "minHeight": 96,
+              "resizable": true
+            },
+            "status": "stable"
+          },
+          {
+            "type": "mixu.event",
+            "typeVersion": 1,
+            "label": "Narrative Event",
+            "labelI18n": {
+              "zh-CN": "叙事事件"
+            },
+            "description": "Projected narrative event card with visible participants, story time, and evidence identifiers.",
+            "descriptionI18n": {
+              "zh-CN": "投影后的叙事事件卡片，包含可见参与者、故事时间与证据标识。"
+            },
+            "category": "mixu-narrative",
+            "icon": "mixu-event",
+            "inputs": [
+              {
+                "id": "in",
+                "label": "Input",
+                "labelI18n": {
+                  "zh-CN": "输入"
+                },
+                "dataType": "mixu.event",
+                "multiple": true,
+                "description": "Incoming spoiler-safe projected references."
+              }
+            ],
+            "outputs": [
+              {
+                "id": "out",
+                "label": "Output",
+                "labelI18n": {
+                  "zh-CN": "输出"
+                },
+                "dataType": "mixu.event",
+                "multiple": true,
+                "description": "Outgoing spoiler-safe projected references."
+              }
+            ],
+            "configSchema": {
+              "fields": [
+                {
+                  "key": "title",
+                  "type": "text",
+                  "label": "Title",
+                  "labelI18n": {
+                    "zh-CN": "标题"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "eventId",
+                  "type": "text",
+                  "label": "Event identifier",
+                  "labelI18n": {
+                    "zh-CN": "事件标识"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "eventType",
+                  "type": "select",
+                  "label": "Event type",
+                  "labelI18n": {
+                    "zh-CN": "事件类型"
+                  },
+                  "options": [
+                    {
+                      "value": "SCENE",
+                      "label": "Scene",
+                      "labelI18n": {
+                        "zh-CN": "场景"
+                      }
+                    },
+                    {
+                      "value": "DISCOVERY",
+                      "label": "Discovery",
+                      "labelI18n": {
+                        "zh-CN": "发现"
+                      }
+                    },
+                    {
+                      "value": "TESTIMONY",
+                      "label": "Testimony",
+                      "labelI18n": {
+                        "zh-CN": "证言"
+                      }
+                    },
+                    {
+                      "value": "DEATH",
+                      "label": "Death",
+                      "labelI18n": {
+                        "zh-CN": "死亡"
+                      }
+                    },
+                    {
+                      "value": "ARRIVAL",
+                      "label": "Arrival",
+                      "labelI18n": {
+                        "zh-CN": "到达"
+                      }
+                    },
+                    {
+                      "value": "DEPARTURE",
+                      "label": "Departure",
+                      "labelI18n": {
+                        "zh-CN": "离开"
+                      }
+                    },
+                    {
+                      "value": "OTHER",
+                      "label": "Other",
+                      "labelI18n": {
+                        "zh-CN": "其他"
+                      }
+                    }
+                  ],
+                  "defaultValue": "OTHER",
+                  "readOnly": true
+                },
+                {
+                  "key": "scopeId",
+                  "type": "text",
+                  "label": "Scope identifier",
+                  "labelI18n": {
+                    "zh-CN": "作用域标识"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "firstReveal",
+                  "type": "integer",
+                  "label": "First reveal",
+                  "labelI18n": {
+                    "zh-CN": "首次揭示"
+                  },
+                  "min": 0,
+                  "max": 9007199254740991,
+                  "readOnly": true
+                },
+                {
+                  "key": "participants",
+                  "type": "textarea",
+                  "label": "Visible participants",
+                  "labelI18n": {
+                    "zh-CN": "可见参与者"
+                  },
+                  "maxLength": 1000,
+                  "readOnly": true
+                },
+                {
+                  "key": "storyTime",
+                  "type": "text",
+                  "label": "Story time",
+                  "labelI18n": {
+                    "zh-CN": "故事时间"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "evidence",
+                  "type": "textarea",
+                  "label": "Visible evidence identifiers",
+                  "labelI18n": {
+                    "zh-CN": "可见证据标识"
+                  },
+                  "maxLength": 1000,
+                  "readOnly": true
+                },
+                {
+                  "key": "summary",
+                  "type": "markdown",
+                  "label": "Summary",
+                  "labelI18n": {
+                    "zh-CN": "摘要"
+                  },
+                  "maxLength": 2000,
+                  "readOnly": true
+                }
+              ]
+            },
+            "defaultData": {
+              "title": "Event",
+              "eventId": "",
+              "eventType": "OTHER",
+              "scopeId": "",
+              "firstReveal": 0,
+              "participants": "",
+              "storyTime": "",
+              "evidence": "",
+              "summary": ""
+            },
+            "renderer": {
+              "tier": "declarative",
+              "view": "key-value",
+              "fields": [
+                "eventId",
+                "eventType",
+                "scopeId",
+                "firstReveal",
+                "participants",
+                "storyTime",
+                "evidence",
+                "summary"
+              ],
+              "readOnly": true
+            },
+            "exportCapabilities": [
+              {
+                "format": "markdown",
+                "kind": "semantic"
+              },
+              {
+                "format": "svg",
+                "kind": "static-frame"
+              },
+              {
+                "format": "png",
+                "kind": "snapshot"
+              },
+              {
+                "format": "json",
+                "kind": "semantic"
+              },
+              {
+                "format": "html",
+                "kind": "static-frame"
+              }
+            ],
+            "agentDescription": "Read-only projected Mixu narrative event. Only participants and evidence anchors visible at the projection horizon are present.",
+            "agentReadableFields": [
+              "title",
+              "eventId",
+              "eventType",
+              "scopeId",
+              "firstReveal",
+              "participants",
+              "storyTime",
+              "evidence",
+              "summary"
+            ],
+            "agentWritableFields": [],
+            "migrations": [],
+            "styleDefaults": {
+              "fill": "#f5f3ff",
+              "stroke": "#7c3aed",
+              "textColor": "#0f172a",
+              "opacity": 1,
+              "strokeWidth": 1.5,
+              "fontSize": 14
+            },
+            "layoutHints": {
+              "defaultWidth": 280,
+              "defaultHeight": 132,
+              "minWidth": 180,
+              "minHeight": 72,
+              "resizable": true
+            },
+            "status": "stable"
+          },
+          {
+            "type": "mixu.overlay",
+            "typeVersion": 1,
+            "label": "Reader Overlay",
+            "labelI18n": {
+              "zh-CN": "读者覆盖层"
+            },
+            "description": "Projected private reader overlay card for visible narrative targets with a sanitized payload summary.",
+            "descriptionI18n": {
+              "zh-CN": "投影后的私有读者覆盖层卡片，用于可见叙事目标并提供经过清理的负载摘要。"
+            },
+            "category": "mixu-narrative",
+            "icon": "mixu-overlay",
+            "inputs": [
+              {
+                "id": "in",
+                "label": "Input",
+                "labelI18n": {
+                  "zh-CN": "输入"
+                },
+                "dataType": "mixu.overlay",
+                "multiple": true,
+                "description": "Incoming spoiler-safe projected references."
+              }
+            ],
+            "outputs": [
+              {
+                "id": "out",
+                "label": "Output",
+                "labelI18n": {
+                  "zh-CN": "输出"
+                },
+                "dataType": "mixu.overlay",
+                "multiple": true,
+                "description": "Outgoing spoiler-safe projected references."
+              }
+            ],
+            "configSchema": {
+              "fields": [
+                {
+                  "key": "title",
+                  "type": "text",
+                  "label": "Title",
+                  "labelI18n": {
+                    "zh-CN": "标题"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "overlayId",
+                  "type": "text",
+                  "label": "Overlay identifier",
+                  "labelI18n": {
+                    "zh-CN": "覆盖层标识"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "targetType",
+                  "type": "select",
+                  "label": "Target type",
+                  "labelI18n": {
+                    "zh-CN": "目标类型"
+                  },
+                  "options": [
+                    {
+                      "value": "ENTITY",
+                      "label": "Entity",
+                      "labelI18n": {
+                        "zh-CN": "实体"
+                      }
+                    },
+                    {
+                      "value": "ASSERTION",
+                      "label": "Assertion",
+                      "labelI18n": {
+                        "zh-CN": "断言"
+                      }
+                    },
+                    {
+                      "value": "EVENT",
+                      "label": "Event",
+                      "labelI18n": {
+                        "zh-CN": "事件"
+                      }
+                    },
+                    {
+                      "value": "EDGE",
+                      "label": "Identity link edge",
+                      "labelI18n": {
+                        "zh-CN": "身份链接边"
+                      }
+                    }
+                  ],
+                  "defaultValue": "ENTITY",
+                  "readOnly": true
+                },
+                {
+                  "key": "targetId",
+                  "type": "text",
+                  "label": "Target identifier",
+                  "labelI18n": {
+                    "zh-CN": "目标标识"
+                  },
+                  "maxLength": 512,
+                  "readOnly": true
+                },
+                {
+                  "key": "overlayKind",
+                  "type": "select",
+                  "label": "Overlay kind",
+                  "labelI18n": {
+                    "zh-CN": "覆盖层类型"
+                  },
+                  "options": [
+                    {
+                      "value": "COLOR",
+                      "label": "Color",
+                      "labelI18n": {
+                        "zh-CN": "颜色"
+                      }
+                    },
+                    {
+                      "value": "ALIAS",
+                      "label": "Alias",
+                      "labelI18n": {
+                        "zh-CN": "别名"
+                      }
+                    },
+                    {
+                      "value": "NOTE",
+                      "label": "Note",
+                      "labelI18n": {
+                        "zh-CN": "笔记"
+                      }
+                    },
+                    {
+                      "value": "HYPOTHESIS_EDGE",
+                      "label": "Hypothesis edge",
+                      "labelI18n": {
+                        "zh-CN": "假设边"
+                      }
+                    },
+                    {
+                      "value": "CORRECTION",
+                      "label": "Correction",
+                      "labelI18n": {
+                        "zh-CN": "更正"
+                      }
+                    }
+                  ],
+                  "defaultValue": "NOTE",
+                  "readOnly": true
+                },
+                {
+                  "key": "visibility",
+                  "type": "select",
+                  "label": "Visibility",
+                  "labelI18n": {
+                    "zh-CN": "可见性"
+                  },
+                  "options": [
+                    {
+                      "value": "ALWAYS",
+                      "label": "Always",
+                      "labelI18n": {
+                        "zh-CN": "始终"
+                      }
+                    },
+                    {
+                      "value": "FROM_CREATION",
+                      "label": "From creation",
+                      "labelI18n": {
+                        "zh-CN": "创建后"
+                      }
+                    }
+                  ],
+                  "defaultValue": "FROM_CREATION",
+                  "readOnly": true
+                },
+                {
+                  "key": "createdAtReveal",
+                  "type": "integer",
+                  "label": "Created at reveal",
+                  "labelI18n": {
+                    "zh-CN": "创建揭示序号"
+                  },
+                  "min": 0,
+                  "max": 9007199254740991,
+                  "readOnly": true
+                },
+                {
+                  "key": "payloadSummary",
+                  "type": "markdown",
+                  "label": "Payload summary",
+                  "labelI18n": {
+                    "zh-CN": "负载摘要"
+                  },
+                  "maxLength": 2000,
+                  "readOnly": true
+                },
+                {
+                  "key": "summary",
+                  "type": "markdown",
+                  "label": "Summary",
+                  "labelI18n": {
+                    "zh-CN": "摘要"
+                  },
+                  "maxLength": 2000,
+                  "readOnly": true
+                }
+              ]
+            },
+            "defaultData": {
+              "title": "Overlay",
+              "overlayId": "",
+              "targetType": "ENTITY",
+              "targetId": "",
+              "overlayKind": "NOTE",
+              "visibility": "FROM_CREATION",
+              "createdAtReveal": 0,
+              "payloadSummary": "",
+              "summary": ""
+            },
+            "renderer": {
+              "tier": "declarative",
+              "view": "key-value",
+              "fields": [
+                "overlayId",
+                "targetType",
+                "targetId",
+                "overlayKind",
+                "visibility",
+                "createdAtReveal",
+                "payloadSummary",
+                "summary"
+              ],
+              "readOnly": true
+            },
+            "exportCapabilities": [
+              {
+                "format": "markdown",
+                "kind": "semantic"
+              },
+              {
+                "format": "svg",
+                "kind": "static-frame"
+              },
+              {
+                "format": "png",
+                "kind": "snapshot"
+              },
+              {
+                "format": "json",
+                "kind": "semantic"
+              },
+              {
+                "format": "html",
+                "kind": "static-frame"
+              }
+            ],
+            "agentDescription": "Read-only projected Mixu reader overlay. Targets and payload fields are limited to overlays visible at the projection horizon.",
+            "agentReadableFields": [
+              "title",
+              "overlayId",
+              "targetType",
+              "targetId",
+              "overlayKind",
+              "visibility",
+              "createdAtReveal",
+              "payloadSummary",
+              "summary"
+            ],
+            "agentWritableFields": [],
+            "migrations": [],
+            "styleDefaults": {
+              "fill": "#fdf2f8",
+              "stroke": "#db2777",
+              "textColor": "#0f172a",
+              "opacity": 1,
+              "strokeWidth": 1.5,
+              "fontSize": 14
+            },
+            "layoutHints": {
+              "defaultWidth": 280,
+              "defaultHeight": 130,
+              "minWidth": 180,
+              "minHeight": 72,
+              "resizable": true
+            },
+            "status": "stable"
           }
         ]
       }
