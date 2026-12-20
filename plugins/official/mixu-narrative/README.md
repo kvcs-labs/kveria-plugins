@@ -12,16 +12,43 @@ Official Kveria plugin implementing a deterministic Mixu Narrative Knowledge Eng
 
 ## Supported Kveria Surface
 
-Kveria's plugin host currently supports manifest `contributes` arrays for `llmProviders`, `fileViewers`, `ingestors`, and `tools`. This plugin implements its capability through those existing, supported contracts:
+Kveria's plugin host supports manifest `contributes` arrays for `llmProviders`, `fileViewers`, `ingestors`, `tools`, and `canvasNodes`. This plugin implements its capability through those domain-agnostic contracts without adding narrative-specific code to Kveria core:
 
 1. **Agent Chat tool `mixu_narrative_query`** (`contributes.tools`, `operationKind: "vault_read"`, required capability `vault:read`):
    - Available to the real Kveria Agent Chat tool loop after plugin activation and user consent.
    - Accepts a Mixu narrative graph (object or JSON string), a reader reveal `horizon`, and optional `charOffset`, `scopeId`, `query`, `kind`, and `limit`.
    - Returns a ranked, horizon-bounded projection containing visible entities, assertions, events, identity links, scopes, and reader overlays.
-2. **Custom panel `narrative-graph`** (`contributes.fileViewers`, `panelKind: "custom-panel"`, `readOnly: true`, method `viewer.render`):
-   - Opens `.narrative.json` and `.mixu.json` documents in the workbench.
-   - The document is a JSON wrapper `{ "graph": { ... }, "horizon": 8, "charOffset": 200, "query": "...", "kind": "all", "limit": 20, "title": "..." }`.
-   - Renders a sanitized Markdown projection report at the requested horizon using the same pure core as the tool.
+2. **Linked Canvas projection `narrative-graph`** (`contributes.fileViewers`, `panelKind: "canvas-projection"`, `readOnly: true`, `projection: { "method": "canvas.project", "timeoutMs": 10000, "maxPayloadBytes": 4194304 }`):
+   - Opens `.narrative.json` and `.mixu.json` documents in the workbench as a spoiler-safe `.kvcanvas` schema v2 linked Canvas.
+   - The source document is a JSON wrapper `{ "graph": { ... }, "horizon": 8, "charOffset": 200, "scopeId": "...", "query": "...", "kind": "all", "limit": 20, "title": "..." }`; a bare narrative graph object is also accepted when `horizon` is supplied through bounded projection `params`.
+   - The worker implements the host `canvas.project` RPC with `{ viewerId, source, params }` returning only `{ document, warnings? }`; the host owns linked-view binding metadata (`kveria.linkedView` is never emitted by this plugin).
+   - The legacy sanitized Markdown `viewer.render` worker handler remains available for backward-compatible direct RPC calls and tests, but the manifest advertises the Canvas projection viewer.
+3. **Declarative Canvas node types `mixu.scope`, `mixu.entity`, `mixu.assertion`, `mixu.event`, `mixu.overlay`** (`contributes.canvasNodes`):
+   - Declared with English and `zh-CN` labels, typed read-only config fields, safe default data, declarative `key-value` renderers, markdown/svg/png/json/html export capabilities, Agent metadata, style defaults, and deterministic layout hints.
+   - No plugin `trusted` renderer, raw HTML/CSS/JS, network capability, or executable migration is declared.
+
+## Narrative Canvas Projection
+
+`canvas.project` parses the wrapper (or a bare graph with a `horizon` param), accepts bounded `params` overrides for `horizon` (`>= 0`), `charOffset` (`>= 0`), `scopeId`, `query` (`<= 512` chars), `kind`, and `limit` (`1..100`), and ignores unknown params with an advisory warning. Input source text is capped at 2,000,000 UTF-16 characters and 4 MiB decoded bytes. It runs the same `normalizeNarrativeGraph` and `projectNarrativeGraph` pipeline as the tool and legacy viewer, so horizon gating, right-endpoint gating, identity collapse, alias isolation, retroactive transitions, inference pruning, scope isolation, evidence policies, and overlay visibility are identical.
+
+The emitted `.kvcanvas` document has deterministic `format: "kveria.canvas"`, `schemaVersion: 2`, id `mixu-narrative-canvas`, default layers (`layer-background`, `layer-default`, `layer-foreground`), empty `resources` and `strokes`, and safe `extensions["kveria.actorWorld"]`. Visible projection items map deterministically to nodes:
+
+- **Visible scope** -> `mixu.scope` card inside a built-in `group` frame (children use `parentId` and deterministic grid positions).
+- **Visible entity** -> `mixu.entity` card with only visible display names in `names` and the visible resolved identity.
+- **Visible assertion** -> `mixu.assertion` card with effective/initial status, visible attribution, visible qualifier summary, evidence summary, and visible transition list.
+- **Visible event** -> `mixu.event` card with visible participants, story time, and visible evidence identifiers.
+- **Visible reader overlay** -> `mixu.overlay` card with a sanitized payload summary.
+- **Visible assertion evidence** -> built-in `evidence` card carrying only policy-permitted excerpt text and citation text; no fabricated Vault resource reference is created because publication locators are not Vault paths.
+- **Edges** connect subject entity -> assertion, assertion -> object entity, evidence -> assertion, event -> visible participant entity, identity link between visible entity endpoints, and overlay -> visible target node. Edges never reference missing, hidden, or filtered-out nodes.
+
+### Interactive Controls and Limitations
+
+A built-in `control` node with `extensions["kveria.actor"]` schema v1 exposes up to 32 declarative controls targeting only emitted node/group ids: `group.toggle` and `camera.focus` per visible scope frame, plus `node.toggle` for projected evidence cards. Controls cannot edit the source graph, mutate narrative records, execute scripts, or request host actions beyond the closed Canvas actor action union.
+
+- Changing `horizon`, `charOffset`, `scopeId`, `query`, `kind`, or `limit` requires the host to re-project the source document with new bounded `params`; controls only show/hide/focus already projected nodes.
+- `canvas.project` returns at most `NARRATIVE_CANVAS_MAX_NODES = 200` nodes (groups, cards, evidence, controls) and `NARRATIVE_CANVAS_MAX_EDGES = 240` edges under Canvas limits, with deterministic advisory warnings on truncation. Projection item counts follow the wrapper/tool limit (default 20, max 100); set `limit: 100` in the document for a full visible slice.
+- Identity links whose endpoints are outside the projected node slice, and overlays whose visible targets are absent from the slice, are skipped with a warning rather than inventing nodes.
+- Output is deterministic: no wall-clock time, randomness, host paths, or hidden-record counts are serialized. Only schema v1 graph records, visible aliases, and policy-permitted excerpts can appear in node data, edge labels, controls, or warnings.
 
 The host does not yet expose a dedicated retriever extension hook or Stage-1 QCCE candidate-seed contract. This plugin therefore does not pretend to add a vector store or bypass QCCE. It exposes a grounded, pure domain projection that Agent Chat can invoke and that users can inspect in a read-only panel. Host enforcement of the six-layer capability lattice, `SourceRef` confinement, and Vault permissions still applies around every invocation.
 
@@ -135,6 +162,8 @@ At `horizon: 5` the claim is returned as `CLAIMED` without the later retraction.
 ## Permissions and Privacy
 
 - `vault:read`: allows read-only invocation through Kveria's capability lattice; the plugin never writes Vault files or requests `vault:write`.
-- `ui:panel`: allows the read-only `narrative-graph` custom panel contribution.
+- `ui:panel`: allows the read-only `narrative-graph` Canvas projection viewer and declared `mixu.*` Canvas nodes.
 - No outbound network, subprocess, PTY, or LLM calls are used. Graph input is processed locally inside the isolated `js-utility` worker.
-- Extraction-side `notes` and forbidden JSON payload keys are never projected. Viewer output escapes Markdown/HTML metacharacters to avoid DOM XSS.
+- Extraction-side `notes`, hidden/future records, unrevealed names/aliases, hidden evidence/excerpts, hidden overlays, and forbidden JSON payload keys are never projected into Canvas nodes, edges, controls, or warnings.
+- Canvas output sanitizes control characters and HTML/URI markup (`<script>`, `javascript:`, `vbscript:`, `data:text/html`) in text fields, escapes angle brackets, truncates bounded fields, and never echoes host absolute source paths in errors or output; only a sanitized basename may seed a default title.
+- Legacy viewer output escapes Markdown/HTML metacharacters to avoid DOM XSS. Canvas projection output is validated host-side against `.kvcanvas` schema v2 and linked-view payload limits.

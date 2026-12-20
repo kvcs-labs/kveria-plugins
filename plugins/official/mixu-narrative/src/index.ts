@@ -656,6 +656,147 @@ export interface NarrativeViewerRenderResult {
   readonly summary: string;
 }
 
+/** Canvas projection RPC method contributed by the `narrative-graph` viewer. */
+export const MIXU_NARRATIVE_CANVAS_PROJECTION_METHOD = "canvas.project";
+
+/** Deterministic document identifier for projected Narrative Canvas documents. */
+export const MIXU_NARRATIVE_CANVAS_DOCUMENT_ID = "mixu-narrative-canvas";
+
+/** Hard node cap for projected Narrative Canvas documents. */
+export const NARRATIVE_CANVAS_MAX_NODES = 200;
+
+/** Hard edge cap for projected Narrative Canvas documents. */
+export const NARRATIVE_CANVAS_MAX_EDGES = 240;
+
+/** Hard actor control cap per projected control node. */
+export const NARRATIVE_CANVAS_MAX_CONTROLS = 32;
+
+/** Bounded source descriptor passed to the `canvas.project` RPC method. */
+export interface NarrativeCanvasProjectionSource {
+  /** Optional Vault-relative or canonical source path. */
+  readonly path?: string;
+  /** Optional Vault-relative source path forwarded by the host. */
+  readonly relativePath?: string;
+  /** Optional normalized dot-prefixed file extension. */
+  readonly extension?: string;
+  /** Optional detected MIME media type. */
+  readonly mimeType?: string;
+  /** Optional UTF-8 source document text. */
+  readonly contentText?: string;
+  /** Optional Base64-encoded source document bytes. */
+  readonly contentBase64?: string;
+  /** Optional SHA-256 digest of the source bytes. */
+  readonly sourceSha256?: string;
+}
+
+/** Request params accepted by the `canvas.project` RPC method. */
+export interface NarrativeCanvasProjectionRequest {
+  /** Optional contributed file-viewer identifier (`"narrative-graph"`). */
+  readonly viewerId?: string;
+  /** Bounded source document descriptor. */
+  readonly source: NarrativeCanvasProjectionSource;
+  /** Optional bounded projection override params. */
+  readonly params?: Readonly<Record<string, unknown>>;
+}
+
+/** Safe Canvas layer descriptor returned by `canvas.project`. */
+export interface NarrativeCanvasLayer {
+  /** Stable layer identifier. */
+  readonly id: string;
+  /** Display name. */
+  readonly name: string;
+  /** Deterministic ordering index. */
+  readonly order: number;
+  /** Whether the layer is visible. */
+  readonly visible: boolean;
+  /** Whether the layer is locked. */
+  readonly locked: boolean;
+  /** Layer opacity in `[0, 1]`. */
+  readonly opacity: number;
+  /** Optional semantic layer kind. */
+  readonly kind?: "background" | "default" | "foreground";
+}
+
+/** Safe Canvas node descriptor returned by `canvas.project`. */
+export interface NarrativeCanvasNode {
+  /** Stable safe node identifier. */
+  readonly id: string;
+  /** Node type token (built-in or `mixu.*`). */
+  readonly type: string;
+  /** Node type version. */
+  readonly typeVersion: number;
+  /** World position. */
+  readonly position: { readonly x: number; readonly y: number };
+  /** Node dimensions. */
+  readonly size: { readonly width: number; readonly height: number };
+  /** Optional z-order. */
+  readonly zIndex?: number;
+  /** Optional layer identifier. */
+  readonly layerId?: string;
+  /** Optional parent group node identifier. */
+  readonly parentId?: string;
+  /** Safe JSON node data. */
+  readonly data: Readonly<Record<string, unknown>>;
+  /** Optional safe style values. */
+  readonly style?: Readonly<Record<string, unknown>>;
+  /** Optional safe extension bag. */
+  readonly extensions?: Readonly<Record<string, unknown>>;
+}
+
+/** Safe Canvas edge descriptor returned by `canvas.project`. */
+export interface NarrativeCanvasEdge {
+  /** Stable safe edge identifier. */
+  readonly id: string;
+  /** Edge type version. */
+  readonly typeVersion: number;
+  /** Source node identifier. */
+  readonly source: string;
+  /** Target node identifier. */
+  readonly target: string;
+  /** Edge route type. */
+  readonly type: string;
+  /** Optional safe edge label. */
+  readonly label?: string;
+  /** Optional safe semantic data type token. */
+  readonly dataType?: string;
+  /** Optional layer identifier. */
+  readonly layerId?: string;
+  /** Optional safe style values. */
+  readonly style?: Readonly<Record<string, unknown>>;
+}
+
+/** Deterministic `.kvcanvas` schema v2 document returned by `canvas.project`. */
+export interface NarrativeCanvasDocument {
+  /** Canonical Canvas format identifier. */
+  readonly format: "kveria.canvas";
+  /** Canvas schema version. */
+  readonly schemaVersion: 2;
+  /** Stable document identifier. */
+  readonly id: string;
+  /** Safe document title. */
+  readonly title: string;
+  /** Deterministic layers. */
+  readonly layers: readonly NarrativeCanvasLayer[];
+  /** Projected nodes. */
+  readonly nodes: readonly NarrativeCanvasNode[];
+  /** Projected edges. */
+  readonly edges: readonly NarrativeCanvasEdge[];
+  /** Always empty resource list (no fabricated Vault refs). */
+  readonly resources: readonly unknown[];
+  /** Always empty ink stroke list. */
+  readonly strokes: readonly unknown[];
+  /** Safe document extensions. */
+  readonly extensions: Readonly<Record<string, unknown>>;
+}
+
+/** Result returned by the `canvas.project` RPC method. */
+export interface NarrativeCanvasProjectionResult {
+  /** Validated deterministic `.kvcanvas` schema v2 document. */
+  readonly document: NarrativeCanvasDocument;
+  /** Bounded advisory warnings. */
+  readonly warnings: readonly string[];
+}
+
 const EPISTEMIC_STATUSES: ReadonlySet<NarrativeEpistemicStatus> = new Set([
   "OBSERVED",
   "CLAIMED",
@@ -3126,6 +3267,1669 @@ export function renderMixuNarrativeViewer(
   }
 }
 
+const CANVAS_UNSCOPED_SCOPE_KEY = "__mixu_unscoped__";
+const CANVAS_DEFAULT_LAYER_IDS = {
+  background: "layer-background",
+  default: "layer-default",
+  foreground: "layer-foreground",
+} as const;
+const CANVAS_UNSAFE_MARKUP_PATTERNS: readonly RegExp[] = [
+  /<\s*\/?\s*(?:script|iframe|object|embed|style|link|meta)\b/gi,
+  /javascript\s*:/gi,
+  /vbscript\s*:/gi,
+  /data\s*:\s*text\/html/gi,
+];
+const CANVAS_PARAM_KEYS: ReadonlySet<string> = new Set([
+  "horizon",
+  "charOffset",
+  "scopeId",
+  "query",
+  "kind",
+  "limit",
+]);
+const CANVAS_ENTITY_PALETTE: Readonly<
+  Record<string, { readonly fill: string; readonly stroke: string }>
+> = {
+  PERSON: { fill: "#eff6ff", stroke: "#2563eb" },
+  PERSONA: { fill: "#f5f3ff", stroke: "#7c3aed" },
+  LOCATION: { fill: "#ecfdf5", stroke: "#059669" },
+  ORGANIZATION: { fill: "#fffbeb", stroke: "#d97706" },
+  OBJECT: { fill: "#ecfeff", stroke: "#0891b2" },
+  TEXT_WORK: { fill: "#fdf2f8", stroke: "#db2777" },
+  MOTIF: { fill: "#f7fee7", stroke: "#65a30d" },
+};
+const CANVAS_ASSERTION_PALETTE: Readonly<
+  Record<string, { readonly fill: string; readonly stroke: string }>
+> = {
+  OBSERVED: { fill: "#ecfdf5", stroke: "#0f766e" },
+  CLAIMED: { fill: "#fffbeb", stroke: "#b45309" },
+  INFERRED: { fill: "#f5f3ff", stroke: "#7c3aed" },
+  CORROBORATED: { fill: "#ecfdf5", stroke: "#15803d" },
+  CONTRADICTED: { fill: "#fef2f2", stroke: "#b91c1c" },
+  RETRACTED: { fill: "#f8fafc", stroke: "#6b7280" },
+  UNRESOLVED: { fill: "#fefce8", stroke: "#a16207" },
+};
+const CANVAS_GROUP_COLORS: readonly string[] = [
+  "#64748b",
+  "#2563eb",
+  "#7c3aed",
+  "#059669",
+  "#d97706",
+  "#0891b2",
+  "#db2777",
+];
+const CANVAS_NODE_SIZES: Readonly<
+  Record<string, { readonly width: number; readonly height: number }>
+> = {
+  "mixu.scope": { width: 280, height: 112 },
+  "mixu.entity": { width: 260, height: 118 },
+  "mixu.assertion": { width: 300, height: 166 },
+  "mixu.event": { width: 280, height: 132 },
+  "mixu.overlay": { width: 280, height: 130 },
+  evidence: { width: 280, height: 138 },
+  control: { width: 360, height: 220 },
+};
+const CANVAS_GRID_COLUMNS = 3;
+const CANVAS_CELL_WIDTH = 336;
+const CANVAS_CELL_HEIGHT = 212;
+const CANVAS_GROUP_PADDING = 32;
+const CANVAS_GROUP_HEADER = 72;
+const CANVAS_GROUP_GAP = 72;
+
+interface CanvasProjectionOverrides {
+  readonly horizon?: number;
+  readonly charOffset?: number;
+  readonly scopeId?: string;
+  readonly query?: string;
+  readonly kind?: NarrativeProjectionKindFilter;
+  readonly limit?: number;
+  readonly ignoredCount: number;
+}
+
+interface CanvasMemberDraft {
+  readonly nodeId: string;
+  readonly type: string;
+  readonly width: number;
+  readonly height: number;
+  readonly data: Record<string, unknown>;
+  readonly style?: Record<string, unknown>;
+  readonly layerId: string;
+  readonly zIndex: number;
+}
+
+interface CanvasGroupDraft {
+  readonly scopeKey: string;
+  readonly groupId: string;
+  readonly title: string;
+  readonly color: string;
+  readonly members: CanvasMemberDraft[];
+}
+
+function basenamePath(rawPath: string): string {
+  const normalized = rawPath.replaceAll("\\", "/");
+  const segments = normalized.split("/");
+  return segments[segments.length - 1] ?? "";
+}
+
+/**
+ * Sanitizes plain text for Canvas document strings by normalizing whitespace
+ * and control characters, stripping forbidden HTML/URI markup, escaping angle
+ * brackets/ampersands, and truncating to a bounded length.
+ *
+ * Time Complexity: O(L) in the input string length.
+ * Space Complexity: O(L).
+ *
+ * @param value Raw text value.
+ * @param maxChars Maximum output character count.
+ * @returns Safe plain text string.
+ */
+function sanitizeCanvasText(value: string, maxChars: number): string {
+  const boundedInput = value.slice(0, Math.max(maxChars * 4, 1024));
+  let text = normalizeWhitespace(boundedInput);
+  for (const pattern of CANVAS_UNSAFE_MARKUP_PATTERNS) {
+    text = text.replace(pattern, " ");
+  }
+  text = text
+    .replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);)/gi, "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+  const compact = text.replace(/\s+/g, " ").trim();
+  if (compact.length <= maxChars) {
+    return compact;
+  }
+  if (maxChars <= 1) {
+    return compact.slice(0, Math.max(0, maxChars));
+  }
+  return `${compact.slice(0, maxChars - 1)}…`;
+}
+
+function stableCanvasHash(value: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ code, 0x85ebca6b) >>> 0;
+    h2 = (h2 + h1) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+}
+
+function allocateCanvasId(
+  prefix: string,
+  rawKey: string,
+  used: Set<string>,
+): string {
+  const slug = rawKey
+    .replace(/[^A-Za-z0-9._:-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+  const hash = stableCanvasHash(rawKey);
+  const baseCandidate =
+    slug.length > 0 ? `${prefix}-${slug}-${hash}` : `${prefix}-${hash}`;
+  let base = baseCandidate.slice(0, 128);
+  let candidate = base;
+  let counter = 2;
+  while (used.has(candidate)) {
+    const suffix = `-${counter}`;
+    base = baseCandidate.slice(0, 128 - suffix.length);
+    candidate = `${base}${suffix}`;
+    counter += 1;
+  }
+  used.add(candidate);
+  return candidate;
+}
+
+function parseCanvasInteger(
+  value: unknown,
+  label: string,
+  minimum: number,
+  maximum?: number,
+): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < minimum ||
+    (maximum !== undefined && value > maximum)
+  ) {
+    const range =
+      maximum === undefined
+        ? `>= ${minimum}`
+        : `between ${minimum} and ${maximum}`;
+    throw new Error(`${label} must be an integer ${range}.`);
+  }
+  return value;
+}
+
+function parseCanvasParamOverrides(raw: unknown): CanvasProjectionOverrides {
+  if (raw === undefined) {
+    return { ignoredCount: 0 };
+  }
+  const record = expectPlainObject(raw, "Canvas projection params");
+  let horizon: number | undefined;
+  let charOffset: number | undefined;
+  let scopeId: string | undefined;
+  let query: string | undefined;
+  let kind: NarrativeProjectionKindFilter | undefined;
+  let limit: number | undefined;
+  let ignoredCount = 0;
+  for (const key of Object.keys(record)) {
+    if (FORBIDDEN_JSON_KEYS.has(key)) {
+      throw new Error("Canvas projection params contains a forbidden key.");
+    }
+    if (!CANVAS_PARAM_KEYS.has(key)) {
+      ignoredCount += 1;
+      continue;
+    }
+    const value = record[key];
+    if (value === undefined) {
+      continue;
+    }
+    switch (key) {
+      case "horizon":
+        horizon = parseCanvasInteger(value, "params.horizon", 0);
+        break;
+      case "charOffset":
+        charOffset = parseCanvasInteger(value, "params.charOffset", 0);
+        break;
+      case "scopeId":
+        if (typeof value !== "string" || value.trim().length === 0) {
+          throw new Error("params.scopeId must be a non-empty string.");
+        }
+        if (value.length > 1024) {
+          throw new Error("params.scopeId must be at most 1024 characters.");
+        }
+        scopeId = value;
+        break;
+      case "query":
+        if (typeof value !== "string") {
+          throw new Error("params.query must be a string.");
+        }
+        if (value.length > NARRATIVE_MAX_QUERY_CHARS) {
+          throw new Error(
+            `params.query must be at most ${NARRATIVE_MAX_QUERY_CHARS} characters.`,
+          );
+        }
+        query = value;
+        break;
+      case "kind":
+        if (
+          typeof value !== "string" ||
+          !PROJECTION_KIND_FILTERS.has(value as NarrativeProjectionKindFilter)
+        ) {
+          throw new Error(
+            "params.kind must be one of all, entity, assertion, event, scope, identity_link, or overlay.",
+          );
+        }
+        kind = value as NarrativeProjectionKindFilter;
+        break;
+      case "limit":
+        limit = parseCanvasInteger(
+          value,
+          "params.limit",
+          1,
+          NARRATIVE_MAX_LIMIT,
+        );
+        break;
+      default:
+        ignoredCount += 1;
+        break;
+    }
+  }
+  return {
+    ...(horizon !== undefined ? { horizon } : {}),
+    ...(charOffset !== undefined ? { charOffset } : {}),
+    ...(scopeId !== undefined ? { scopeId } : {}),
+    ...(query !== undefined ? { query } : {}),
+    ...(kind !== undefined ? { kind } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+    ignoredCount,
+  };
+}
+
+function readCanvasProjectionSource(
+  raw: unknown,
+): NarrativeCanvasProjectionSource {
+  const record = expectPlainObject(raw, "Canvas projection source");
+  const readString = (key: string): string | undefined => {
+    const value = record[key];
+    return typeof value === "string" ? value : undefined;
+  };
+  const path = readString("path");
+  const relativePath = readString("relativePath");
+  const extension = readString("extension");
+  const mimeType = readString("mimeType");
+  const contentText = readString("contentText");
+  const contentBase64 = readString("contentBase64");
+  const sourceSha256 = readString("sourceSha256");
+  return {
+    ...(path !== undefined ? { path } : {}),
+    ...(relativePath !== undefined ? { relativePath } : {}),
+    ...(extension !== undefined ? { extension } : {}),
+    ...(mimeType !== undefined ? { mimeType } : {}),
+    ...(contentText !== undefined ? { contentText } : {}),
+    ...(contentBase64 !== undefined ? { contentBase64 } : {}),
+    ...(sourceSha256 !== undefined ? { sourceSha256 } : {}),
+  };
+}
+
+function resolveCanvasSourceContent(
+  source: NarrativeCanvasProjectionSource,
+): string {
+  let rawContent: string;
+  if (source.contentText !== undefined && source.contentText.length > 0) {
+    rawContent = source.contentText;
+  } else if (
+    source.contentBase64 !== undefined &&
+    source.contentBase64.trim().length > 0
+  ) {
+    const base64 = source.contentBase64;
+    if (
+      base64.length > 6_000_000 ||
+      base64.length % 4 !== 0 ||
+      !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)
+    ) {
+      throw new Error("Narrative canvas source is not valid base64.");
+    }
+    let bytes: Buffer;
+    try {
+      bytes = Buffer.from(base64, "base64");
+    } catch {
+      throw new Error("Narrative canvas source is not valid base64.");
+    }
+    if (bytes.byteLength > 4_194_304) {
+      throw new Error("Narrative canvas source exceeds 4194304 bytes.");
+    }
+    rawContent = bytes.toString("utf8");
+  } else {
+    throw new Error("Narrative canvas document content is empty.");
+  }
+  if (rawContent.length === 0) {
+    throw new Error("Narrative canvas document content is empty.");
+  }
+  if (rawContent.length > NARRATIVE_MAX_VIEWER_SOURCE_CHARS) {
+    throw new Error(
+      `Narrative canvas document exceeds ${NARRATIVE_MAX_VIEWER_SOURCE_CHARS} characters.`,
+    );
+  }
+  return rawContent;
+}
+
+function buildCanvasProjectionInput(
+  parsed: Record<string, unknown>,
+  overrides: CanvasProjectionOverrides,
+): NarrativeProjectionInput {
+  const hasGraphKey = Object.hasOwn(parsed, "graph");
+  const wrapper: Record<string, unknown> = hasGraphKey
+    ? parsed
+    : { graph: parsed };
+  const merged: Record<string, unknown> = { graph: wrapper.graph };
+  if (hasGraphKey) {
+    for (const key of [
+      "horizon",
+      "charOffset",
+      "scopeId",
+      "query",
+      "kind",
+      "limit",
+    ] as const) {
+      if (Object.hasOwn(parsed, key)) {
+        merged[key] = parsed[key];
+      }
+    }
+  }
+  if (overrides.horizon !== undefined) {
+    merged.horizon = overrides.horizon;
+  }
+  if (overrides.charOffset !== undefined) {
+    merged.charOffset = overrides.charOffset;
+  }
+  if (overrides.scopeId !== undefined) {
+    merged.scopeId = overrides.scopeId;
+  }
+  if (overrides.query !== undefined) {
+    merged.query = overrides.query;
+  }
+  if (overrides.kind !== undefined) {
+    merged.kind = overrides.kind;
+  }
+  if (overrides.limit !== undefined) {
+    merged.limit = overrides.limit;
+  }
+  return parseProjectionArguments(merged, "Narrative canvas document");
+}
+
+function resolveNarrativeCanvasTitle(
+  rawTitle: unknown,
+  source: NarrativeCanvasProjectionSource,
+): string {
+  let candidate = typeof rawTitle === "string" ? rawTitle.trim() : "";
+  if (candidate.length === 0) {
+    candidate = basenamePath(source.relativePath ?? source.path ?? "");
+  }
+  if (/^(?:\/|\\\\|~[\\/]|[A-Za-z]:[\\/])/.test(candidate)) {
+    candidate = basenamePath(candidate);
+  }
+  const sanitized = sanitizeCanvasText(candidate, 200);
+  return sanitized.length > 0 ? sanitized : "Narrative Graph";
+}
+
+function sanitizeCanvasErrorMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  return sanitizeCanvasText(raw, 300) || "Narrative canvas projection failed.";
+}
+
+function groupColorForKey(scopeKey: string): string {
+  let total = 0;
+  for (let index = 0; index < scopeKey.length; index += 1) {
+    total = (total + scopeKey.charCodeAt(index)) % 4096;
+  }
+  const color =
+    CANVAS_GROUP_COLORS[total % CANVAS_GROUP_COLORS.length] ?? "#64748b";
+  return color;
+}
+
+function formatCanvasEvidenceCitation(
+  evidence: ProjectedNarrativeEvidence,
+): string {
+  const titleText =
+    evidence.locator.title !== undefined
+      ? sanitizeCanvasText(evidence.locator.title, 200)
+      : "";
+  const rawHref = evidence.locator.href;
+  let hrefText = sanitizeCanvasText(rawHref, 200);
+  if (/^(?:\/|\\\\|~[\\/]|[A-Za-z]:[\\/])/.test(rawHref)) {
+    hrefText = sanitizeCanvasText(basenamePath(rawHref), 200);
+  }
+  const parts: string[] = [];
+  if (titleText.length > 0 && titleText !== hrefText) {
+    parts.push(titleText);
+  }
+  if (hrefText.length > 0) {
+    parts.push(hrefText);
+  }
+  parts.push(`[${evidence.excerpt_policy}]`);
+  return sanitizeCanvasText(parts.join(" @ "), 512);
+}
+
+function formatCanvasEvidenceSummary(
+  evidence: ProjectedNarrativeEvidence,
+): string {
+  const citation = formatCanvasEvidenceCitation(evidence);
+  const excerpt =
+    evidence.excerpt !== undefined
+      ? sanitizeCanvasText(evidence.excerpt, 600)
+      : "";
+  return sanitizeCanvasText(
+    excerpt.length > 0 ? `${citation} - "${excerpt}"` : citation,
+    1200,
+  );
+}
+
+function formatCanvasQualifier(
+  qualifier: NarrativeQualifier | undefined,
+): string {
+  if (qualifier === undefined) {
+    return "";
+  }
+  const parts: string[] = [];
+  if (qualifier.story_time !== undefined) {
+    parts.push(`story_time=${qualifier.story_time}`);
+  }
+  if (qualifier.diegetic_layer !== undefined) {
+    parts.push(`diegetic_layer=${qualifier.diegetic_layer}`);
+  }
+  if (qualifier.hypothesis_frame !== undefined) {
+    parts.push(`hypothesis_frame=${qualifier.hypothesis_frame}`);
+  }
+  if (qualifier.loop_epoch !== undefined) {
+    parts.push(`loop_epoch=${qualifier.loop_epoch}`);
+  }
+  if (qualifier.episode_id !== undefined) {
+    parts.push(`episode_id=${qualifier.episode_id}`);
+  }
+  if (qualifier.generation_era !== undefined) {
+    parts.push(`generation_era=${qualifier.generation_era}`);
+  }
+  if (qualifier.pov_entity_id !== undefined) {
+    parts.push(`pov_entity_id=${qualifier.pov_entity_id}`);
+  }
+  if (qualifier.storyline !== undefined) {
+    parts.push(`storyline=${qualifier.storyline}`);
+  }
+  if (qualifier.doc_id !== undefined) {
+    parts.push(`doc_id=${qualifier.doc_id}`);
+  }
+  return sanitizeCanvasText(parts.join("; "), 512);
+}
+
+function summarizeCanvasPayload(payload: Record<string, unknown>): string {
+  const parts: string[] = [];
+  const keys = Object.keys(payload).sort(compareLexical);
+  for (const key of keys) {
+    if (FORBIDDEN_JSON_KEYS.has(key)) {
+      continue;
+    }
+    const value = payload[key];
+    const safeKey = sanitizeCanvasText(key, 64);
+    if (
+      typeof value === "string" ||
+      typeof value === "number" ||
+      typeof value === "boolean"
+    ) {
+      parts.push(`${safeKey}: ${sanitizeCanvasText(String(value), 200)}`);
+    } else if (value === null) {
+      parts.push(`${safeKey}: null`);
+    } else {
+      let serialized: string;
+      try {
+        serialized = JSON.stringify(value) ?? "";
+      } catch {
+        serialized = "";
+      }
+      parts.push(`${safeKey}: ${sanitizeCanvasText(serialized, 300)}`);
+    }
+  }
+  return sanitizeCanvasText(parts.join("; "), 1200);
+}
+
+function createScopeCanvasMember(
+  nodeId: string,
+  item: NarrativeProjectedScopeItem,
+): CanvasMemberDraft {
+  const size = CANVAS_NODE_SIZES["mixu.scope"] ?? { width: 280, height: 112 };
+  const scopeId = sanitizeCanvasText(item.scope_id, 256);
+  const title = sanitizeCanvasText(item.label, 200) || scopeId || "Scope";
+  const parentScopeId =
+    item.parent_scope_id !== undefined
+      ? sanitizeCanvasText(item.parent_scope_id, 256)
+      : "";
+  const summaryParts = [
+    `Scope kind ${item.scope_kind}`,
+    `status ${item.status}`,
+    `first reveal ${item.first_reveal}`,
+  ];
+  if (parentScopeId.length > 0) {
+    summaryParts.push(`parent ${parentScopeId}`);
+  }
+  return {
+    nodeId,
+    type: "mixu.scope",
+    width: size.width,
+    height: size.height,
+    layerId: CANVAS_DEFAULT_LAYER_IDS.default,
+    zIndex: 1,
+    data: {
+      title,
+      scopeId,
+      scopeKind: item.scope_kind,
+      status: item.status,
+      firstReveal: item.first_reveal,
+      parentScopeId,
+      summary: sanitizeCanvasText(summaryParts.join(" · "), 1200),
+    },
+    style: {
+      fill: "#ecfeff",
+      stroke: "#0891b2",
+      textColor: "#0f172a",
+      strokeWidth: 1.5,
+    },
+  };
+}
+
+function createEntityCanvasMember(
+  nodeId: string,
+  item: NarrativeProjectedEntityItem,
+): CanvasMemberDraft {
+  const size = CANVAS_NODE_SIZES["mixu.entity"] ?? { width: 260, height: 118 };
+  const entityId = sanitizeCanvasText(item.entity_id, 256);
+  const displayName = sanitizeCanvasText(item.display_name ?? "", 256);
+  const title =
+    sanitizeCanvasText(displayName, 200) ||
+    sanitizeCanvasText(entityId, 200) ||
+    "Unnamed entity";
+  const scopeId = sanitizeCanvasText(item.scope_id, 256);
+  const resolvedEntityId = sanitizeCanvasText(item.resolved_entity_id, 256);
+  const names = sanitizeCanvasText(
+    item.visible_names
+      .map((name) => `${name.display_text} (${name.name_kind})`)
+      .join("; "),
+    512,
+  );
+  const summaryParts = [
+    item.entity_type,
+    `scope ${scopeId}`,
+    `first reveal ${item.first_reveal}`,
+    `visible names ${item.visible_names.length}`,
+  ];
+  if (resolvedEntityId !== entityId) {
+    summaryParts.push(`resolved identity ${resolvedEntityId}`);
+  }
+  const palette = CANVAS_ENTITY_PALETTE[item.entity_type] ?? {
+    fill: "#f8fafc",
+    stroke: "#64748b",
+  };
+  return {
+    nodeId,
+    type: "mixu.entity",
+    width: size.width,
+    height: size.height,
+    layerId: CANVAS_DEFAULT_LAYER_IDS.default,
+    zIndex: 1,
+    data: {
+      title,
+      entityId,
+      entityType: item.entity_type,
+      scopeId,
+      firstReveal: item.first_reveal,
+      resolvedEntityId,
+      names,
+      summary: sanitizeCanvasText(summaryParts.join(" · "), 1200),
+    },
+    style: {
+      fill: palette.fill,
+      stroke: palette.stroke,
+      textColor: "#0f172a",
+      strokeWidth: 1.5,
+    },
+  };
+}
+
+function createAssertionCanvasMember(
+  nodeId: string,
+  item: NarrativeProjectedAssertionItem,
+): CanvasMemberDraft {
+  const size = CANVAS_NODE_SIZES["mixu.assertion"] ?? {
+    width: 300,
+    height: 166,
+  };
+  const assertionId = sanitizeCanvasText(item.assertion_id, 256);
+  const subjectId = sanitizeCanvasText(item.subject_id, 256);
+  const subjectName = sanitizeCanvasText(
+    item.subject_display_name ?? item.subject_id,
+    256,
+  );
+  const predicate = sanitizeCanvasText(item.predicate, 256);
+  const objectKind =
+    item.object_ref.entity_id !== undefined ? "entity" : "literal";
+  let objectTextRaw: string;
+  if (item.object_ref.entity_id !== undefined) {
+    objectTextRaw =
+      item.object_display_name !== undefined
+        ? `${item.object_display_name} (${item.object_ref.entity_id})`
+        : item.object_ref.entity_id;
+  } else {
+    const literal = item.object_ref.literal ?? "";
+    objectTextRaw =
+      item.object_ref.unit !== undefined
+        ? `${literal} ${item.object_ref.unit}`
+        : literal;
+  }
+  const objectText = sanitizeCanvasText(objectTextRaw, 256);
+  const title =
+    sanitizeCanvasText(`${subjectName} ${predicate}`, 200) ||
+    sanitizeCanvasText(assertionId, 200) ||
+    "Assertion";
+  const speakerId =
+    item.attribution.speaker_id !== undefined
+      ? sanitizeCanvasText(item.attribution.speaker_id, 256)
+      : "";
+  const scopeId = sanitizeCanvasText(item.scope_id, 256);
+  const evidenceText = formatCanvasEvidenceSummary(item.evidence);
+  const transitionsText = sanitizeCanvasText(
+    item.transitions.length > 0
+      ? item.transitions
+          .map(
+            (transition) =>
+              `${transition.status} at r=${transition.reveal_ordinal}${transition.reason !== undefined ? ` (${transition.reason})` : ""}`,
+          )
+          .join("; ")
+      : "No visible transitions.",
+    1200,
+  );
+  const summaryParts = [
+    `Assertion ${item.epistemic_status}`,
+    `initial ${item.initial_epistemic_status}`,
+    `attribution ${item.attribution.kind}`,
+    `first reveal ${item.first_reveal}`,
+    `scope ${scopeId}`,
+  ];
+  if (speakerId.length > 0) {
+    summaryParts.push(`speaker ${speakerId}`);
+  }
+  const qualifierText = formatCanvasQualifier(item.qualifier);
+  if (qualifierText.length > 0) {
+    summaryParts.push(`qualifiers ${qualifierText}`);
+  }
+  const palette = CANVAS_ASSERTION_PALETTE[item.epistemic_status] ?? {
+    fill: "#f8fafc",
+    stroke: "#64748b",
+  };
+  return {
+    nodeId,
+    type: "mixu.assertion",
+    width: size.width,
+    height: size.height,
+    layerId: CANVAS_DEFAULT_LAYER_IDS.default,
+    zIndex: 1,
+    data: {
+      title,
+      assertionId,
+      subjectId,
+      subjectName,
+      predicate,
+      objectKind,
+      objectText,
+      status: item.epistemic_status,
+      initialStatus: item.initial_epistemic_status,
+      attribution: item.attribution.kind,
+      speakerId,
+      scopeId,
+      firstReveal: item.first_reveal,
+      evidence: evidenceText,
+      transitions: transitionsText,
+      summary: sanitizeCanvasText(summaryParts.join(" · "), 1200),
+    },
+    style: {
+      fill: palette.fill,
+      stroke: palette.stroke,
+      textColor: "#0f172a",
+      strokeWidth: 1.5,
+    },
+  };
+}
+
+function createEventCanvasMember(
+  nodeId: string,
+  item: NarrativeProjectedEventItem,
+  entityDisplayNames: ReadonlyMap<string, string>,
+): CanvasMemberDraft {
+  const size = CANVAS_NODE_SIZES["mixu.event"] ?? { width: 280, height: 132 };
+  const eventId = sanitizeCanvasText(item.event_id, 256);
+  const participants = sanitizeCanvasText(
+    item.participant_ids
+      .map((entityId) => {
+        const display = entityDisplayNames.get(entityId);
+        return display !== undefined && display.length > 0
+          ? `${display} (${entityId})`
+          : entityId;
+      })
+      .join("; "),
+    512,
+  );
+  const storyTime =
+    item.story_time !== undefined
+      ? sanitizeCanvasText(
+          [
+            item.story_time.kind,
+            item.story_time.expression,
+            item.story_time.earliest !== undefined
+              ? `earliest ${item.story_time.earliest}`
+              : undefined,
+            item.story_time.latest !== undefined
+              ? `latest ${item.story_time.latest}`
+              : undefined,
+            item.story_time.certainty,
+          ]
+            .filter((part): part is string => part !== undefined)
+            .join(" · "),
+          512,
+        )
+      : "";
+  const evidenceIds = sanitizeCanvasText(
+    item.evidence_anchor_ids.join("; "),
+    512,
+  );
+  const scopeId = sanitizeCanvasText(item.scope_id, 256);
+  const title =
+    sanitizeCanvasText(`${item.event_type} · ${eventId}`, 200) ||
+    eventId ||
+    "Event";
+  const summaryParts = [
+    `Event ${item.event_type}`,
+    `first reveal ${item.first_reveal}`,
+    `scope ${scopeId}`,
+    `participants ${item.participant_ids.length}`,
+  ];
+  if (storyTime.length > 0) {
+    summaryParts.push(`story time ${storyTime}`);
+  }
+  return {
+    nodeId,
+    type: "mixu.event",
+    width: size.width,
+    height: size.height,
+    layerId: CANVAS_DEFAULT_LAYER_IDS.default,
+    zIndex: 1,
+    data: {
+      title,
+      eventId,
+      eventType: item.event_type,
+      scopeId,
+      firstReveal: item.first_reveal,
+      participants,
+      storyTime,
+      evidence: evidenceIds,
+      summary: sanitizeCanvasText(summaryParts.join(" · "), 1200),
+    },
+    style: {
+      fill: "#f5f3ff",
+      stroke: "#7c3aed",
+      textColor: "#0f172a",
+      strokeWidth: 1.5,
+    },
+  };
+}
+
+function createOverlayCanvasMember(
+  nodeId: string,
+  item: NarrativeProjectedOverlayItem,
+): CanvasMemberDraft {
+  const size = CANVAS_NODE_SIZES["mixu.overlay"] ?? { width: 280, height: 130 };
+  const overlayId = sanitizeCanvasText(item.overlay_id, 256);
+  const targetId = sanitizeCanvasText(item.object_id, 256);
+  const payloadSummary = summarizeCanvasPayload(item.payload);
+  const title =
+    sanitizeCanvasText(
+      `${item.kind} overlay · ${item.object_type} ${targetId}`,
+      200,
+    ) ||
+    overlayId ||
+    "Overlay";
+  const summary = sanitizeCanvasText(
+    `Overlay ${item.kind} on ${item.object_type} ${targetId} · visibility ${item.visibility} · created at reveal ${item.created_at_reveal}`,
+    1200,
+  );
+  return {
+    nodeId,
+    type: "mixu.overlay",
+    width: size.width,
+    height: size.height,
+    layerId: CANVAS_DEFAULT_LAYER_IDS.default,
+    zIndex: 1,
+    data: {
+      title,
+      overlayId,
+      targetType: item.object_type,
+      targetId,
+      overlayKind: item.kind,
+      visibility: item.visibility,
+      createdAtReveal: item.created_at_reveal,
+      payloadSummary,
+      summary,
+    },
+    style: {
+      fill: "#fdf2f8",
+      stroke: "#db2777",
+      textColor: "#0f172a",
+      strokeWidth: 1.5,
+    },
+  };
+}
+
+function createEvidenceCanvasMember(
+  nodeId: string,
+  evidence: ProjectedNarrativeEvidence,
+): CanvasMemberDraft {
+  const size = CANVAS_NODE_SIZES.evidence ?? { width: 280, height: 138 };
+  const evidenceId = sanitizeCanvasText(evidence.evidence_id, 256);
+  const citation = formatCanvasEvidenceCitation(evidence);
+  const text =
+    evidence.excerpt !== undefined
+      ? sanitizeCanvasText(evidence.excerpt, 600)
+      : "";
+  return {
+    nodeId,
+    type: "evidence",
+    width: size.width,
+    height: size.height,
+    layerId: CANVAS_DEFAULT_LAYER_IDS.default,
+    zIndex: 2,
+    data: {
+      title: sanitizeCanvasText(`Evidence: ${evidenceId}`, 200),
+      text,
+      citation,
+    },
+    style: {
+      fill: "#f8fafc",
+      stroke: "#475569",
+      textColor: "#0f172a",
+      strokeWidth: 1.5,
+    },
+  };
+}
+
+function compareCanvasItems(
+  left: NarrativeProjectionItem,
+  right: NarrativeProjectionItem,
+): number {
+  const rank: Readonly<Record<NarrativeProjectionItemKind, number>> = {
+    entity: 0,
+    assertion: 1,
+    event: 2,
+    scope: 3,
+    identity_link: 4,
+    overlay: 5,
+  };
+  const diff = rank[left.itemKind] - rank[right.itemKind];
+  if (diff !== 0) {
+    return diff;
+  }
+  return compareLexical(getProjectionItemId(left), getProjectionItemId(right));
+}
+
+function createNarrativeCanvasLayers(): readonly NarrativeCanvasLayer[] {
+  return [
+    {
+      id: CANVAS_DEFAULT_LAYER_IDS.background,
+      name: "Background",
+      order: 0,
+      visible: true,
+      locked: false,
+      opacity: 1,
+      kind: "background",
+    },
+    {
+      id: CANVAS_DEFAULT_LAYER_IDS.default,
+      name: "Default",
+      order: 1,
+      visible: true,
+      locked: false,
+      opacity: 1,
+      kind: "default",
+    },
+    {
+      id: CANVAS_DEFAULT_LAYER_IDS.foreground,
+      name: "Foreground Ink",
+      order: 2,
+      visible: true,
+      locked: false,
+      opacity: 1,
+      kind: "foreground",
+    },
+  ];
+}
+
+function pushCanvasWarning(warnings: string[], message: string): void {
+  if (warnings.length >= 64) {
+    return;
+  }
+  const safeMessage = sanitizeCanvasText(message, 512);
+  if (safeMessage.length > 0) {
+    warnings.push(safeMessage);
+  }
+}
+
+function buildNarrativeCanvasDocument(
+  projection: NarrativeProjectionResult,
+  title: string,
+  warnings: string[],
+): NarrativeCanvasDocument {
+  const orderedItems = [...projection.items].sort(compareCanvasItems);
+  const itemScope = new Map<string, string>();
+  const scopeLabels = new Map<string, string>();
+  const entityDisplayNames = new Map<string, string>();
+  const identityEndpointIds = new Map<string, readonly [string, string]>();
+
+  for (const item of orderedItems) {
+    switch (item.itemKind) {
+      case "scope":
+        itemScope.set(`scope:${item.scope_id}`, item.scope_id);
+        scopeLabels.set(item.scope_id, item.label);
+        break;
+      case "entity":
+        itemScope.set(`entity:${item.entity_id}`, item.scope_id);
+        if (item.display_name !== null) {
+          entityDisplayNames.set(item.entity_id, item.display_name);
+        }
+        break;
+      case "assertion":
+        itemScope.set(`assertion:${item.assertion_id}`, item.scope_id);
+        break;
+      case "event":
+        itemScope.set(`event:${item.event_id}`, item.scope_id);
+        break;
+      case "identity_link":
+        identityEndpointIds.set(item.link_id, item.entity_ids);
+        break;
+      case "overlay":
+        break;
+    }
+  }
+
+  const deriveOverlayScope = (item: NarrativeProjectedOverlayItem): string => {
+    switch (item.object_type) {
+      case "ENTITY":
+        return (
+          itemScope.get(`entity:${item.object_id}`) ?? CANVAS_UNSCOPED_SCOPE_KEY
+        );
+      case "ASSERTION":
+        return (
+          itemScope.get(`assertion:${item.object_id}`) ??
+          CANVAS_UNSCOPED_SCOPE_KEY
+        );
+      case "EVENT":
+        return (
+          itemScope.get(`event:${item.object_id}`) ?? CANVAS_UNSCOPED_SCOPE_KEY
+        );
+      case "EDGE": {
+        const endpoints = identityEndpointIds.get(item.object_id);
+        if (endpoints !== undefined) {
+          const first = itemScope.get(`entity:${endpoints[0]}`);
+          if (first !== undefined) {
+            return first;
+          }
+          const second = itemScope.get(`entity:${endpoints[1]}`);
+          if (second !== undefined) {
+            return second;
+          }
+        }
+        return CANVAS_UNSCOPED_SCOPE_KEY;
+      }
+    }
+  };
+
+  const scopeSet = new Set<string>();
+  for (const item of orderedItems) {
+    switch (item.itemKind) {
+      case "entity":
+      case "assertion":
+      case "event":
+      case "scope":
+        scopeSet.add(item.scope_id);
+        break;
+      case "overlay":
+        scopeSet.add(deriveOverlayScope(item));
+        break;
+      case "identity_link":
+        break;
+    }
+  }
+
+  const usedNodeIds = new Set<string>();
+  const usedEdgeIds = new Set<string>();
+  const usedControlIds = new Set<string>();
+  const groupOrder = [...scopeSet].sort(compareLexical);
+  const groupsByScope = new Map<string, CanvasGroupDraft>();
+  for (const scopeKey of groupOrder) {
+    const groupId = allocateCanvasId("mixu-group", scopeKey, usedNodeIds);
+    const rawTitle =
+      scopeKey === CANVAS_UNSCOPED_SCOPE_KEY
+        ? "Unscoped"
+        : (scopeLabels.get(scopeKey) ?? scopeKey);
+    const titleText =
+      sanitizeCanvasText(rawTitle, 200) ||
+      sanitizeCanvasText(scopeKey, 200) ||
+      "Scope";
+    groupsByScope.set(scopeKey, {
+      scopeKey,
+      groupId,
+      title: titleText,
+      color: groupColorForKey(scopeKey),
+      members: [],
+    });
+  }
+
+  let nodeCount = groupsByScope.size;
+  let truncatedNodes = false;
+  const addMember = (scopeKey: string, member: CanvasMemberDraft): boolean => {
+    const group = groupsByScope.get(scopeKey);
+    if (group === undefined) {
+      truncatedNodes = true;
+      return false;
+    }
+    if (nodeCount >= NARRATIVE_CANVAS_MAX_NODES) {
+      truncatedNodes = true;
+      return false;
+    }
+    group.members.push(member);
+    nodeCount += 1;
+    return true;
+  };
+
+  const entityNodeIds = new Map<string, string>();
+  const assertionNodeIds = new Map<string, string>();
+  const eventNodeIds = new Map<string, string>();
+  const overlayNodeIds = new Map<string, string>();
+  const evidenceNodeIds = new Map<string, string>();
+
+  for (const item of orderedItems) {
+    switch (item.itemKind) {
+      case "scope": {
+        const nodeId = allocateCanvasId(
+          "mixu-scope",
+          item.scope_id,
+          usedNodeIds,
+        );
+        addMember(item.scope_id, createScopeCanvasMember(nodeId, item));
+        break;
+      }
+      case "entity": {
+        const nodeId = allocateCanvasId(
+          "mixu-entity",
+          item.entity_id,
+          usedNodeIds,
+        );
+        const member = createEntityCanvasMember(nodeId, item);
+        if (addMember(item.scope_id, member)) {
+          entityNodeIds.set(item.entity_id, nodeId);
+        }
+        break;
+      }
+      case "assertion": {
+        const nodeId = allocateCanvasId(
+          "mixu-assertion",
+          item.assertion_id,
+          usedNodeIds,
+        );
+        const member = createAssertionCanvasMember(nodeId, item);
+        if (addMember(item.scope_id, member)) {
+          assertionNodeIds.set(item.assertion_id, nodeId);
+          if (!evidenceNodeIds.has(item.evidence.evidence_id)) {
+            const evidenceNodeId = allocateCanvasId(
+              "mixu-evidence",
+              item.evidence.evidence_id,
+              usedNodeIds,
+            );
+            const evidenceMember = createEvidenceCanvasMember(
+              evidenceNodeId,
+              item.evidence,
+            );
+            if (addMember(item.scope_id, evidenceMember)) {
+              evidenceNodeIds.set(item.evidence.evidence_id, evidenceNodeId);
+            }
+          }
+        }
+        break;
+      }
+      case "event": {
+        const nodeId = allocateCanvasId(
+          "mixu-event",
+          item.event_id,
+          usedNodeIds,
+        );
+        const member = createEventCanvasMember(
+          nodeId,
+          item,
+          entityDisplayNames,
+        );
+        if (addMember(item.scope_id, member)) {
+          eventNodeIds.set(item.event_id, nodeId);
+        }
+        break;
+      }
+      case "identity_link":
+        break;
+      case "overlay": {
+        const scopeKey = deriveOverlayScope(item);
+        const nodeId = allocateCanvasId(
+          "mixu-overlay",
+          item.overlay_id,
+          usedNodeIds,
+        );
+        const member = createOverlayCanvasMember(nodeId, item);
+        if (addMember(scopeKey, member)) {
+          overlayNodeIds.set(item.overlay_id, nodeId);
+        }
+        break;
+      }
+    }
+  }
+
+  const nodes: NarrativeCanvasNode[] = [];
+  let cursorY = 80;
+  for (const scopeKey of groupOrder) {
+    const group = groupsByScope.get(scopeKey);
+    if (group === undefined) {
+      continue;
+    }
+    const groupX = 80;
+    const groupY = cursorY;
+    const memberCount = group.members.length;
+    const cols = Math.min(CANVAS_GRID_COLUMNS, Math.max(1, memberCount));
+    const rows = Math.max(1, Math.ceil(memberCount / cols));
+    const groupWidth = CANVAS_GROUP_PADDING * 2 + cols * CANVAS_CELL_WIDTH;
+    const groupHeight =
+      CANVAS_GROUP_HEADER + rows * CANVAS_CELL_HEIGHT + CANVAS_GROUP_PADDING;
+    nodes.push({
+      id: group.groupId,
+      type: "group",
+      typeVersion: 1,
+      position: { x: groupX, y: groupY },
+      size: { width: groupWidth, height: groupHeight },
+      zIndex: 0,
+      layerId: CANVAS_DEFAULT_LAYER_IDS.background,
+      data: {
+        title: group.title,
+        color: group.color,
+        collapsed: false,
+      },
+      style: {
+        stroke: group.color,
+        fill: "#f8fafc",
+        textColor: "#0f172a",
+        opacity: 0.8,
+        strokeWidth: 1.5,
+      },
+    });
+    for (let index = 0; index < group.members.length; index += 1) {
+      const member = group.members[index];
+      if (member === undefined) {
+        continue;
+      }
+      const column = index % cols;
+      const row = Math.floor(index / cols);
+      nodes.push({
+        id: member.nodeId,
+        type: member.type,
+        typeVersion: 1,
+        position: {
+          x: groupX + CANVAS_GROUP_PADDING + column * CANVAS_CELL_WIDTH,
+          y: groupY + CANVAS_GROUP_HEADER + row * CANVAS_CELL_HEIGHT,
+        },
+        size: { width: member.width, height: member.height },
+        zIndex: member.zIndex,
+        layerId: member.layerId,
+        parentId: group.groupId,
+        data: member.data,
+        ...(member.style !== undefined ? { style: member.style } : {}),
+      });
+    }
+    cursorY = groupY + groupHeight + CANVAS_GROUP_GAP;
+  }
+
+  const controlDefs: {
+    readonly id: string;
+    readonly label: string;
+    readonly kind: "button" | "toggle";
+    readonly action: Readonly<Record<string, unknown>>;
+  }[] = [];
+  for (const scopeKey of groupOrder) {
+    if (controlDefs.length >= NARRATIVE_CANVAS_MAX_CONTROLS) {
+      break;
+    }
+    const group = groupsByScope.get(scopeKey);
+    if (group === undefined) {
+      continue;
+    }
+    const labelBase = group.title.slice(0, 100);
+    const toggleLabel =
+      sanitizeCanvasText(`Toggle ${labelBase}`, 128) || "Toggle scope";
+    controlDefs.push({
+      id: allocateCanvasId(
+        "mixu-ctl",
+        `scope-toggle:${scopeKey}`,
+        usedControlIds,
+      ),
+      label: toggleLabel,
+      kind: "button",
+      action: { type: "group.toggle", target: group.groupId },
+    });
+    if (controlDefs.length >= NARRATIVE_CANVAS_MAX_CONTROLS) {
+      break;
+    }
+    const focusLabel =
+      sanitizeCanvasText(`Focus ${labelBase}`, 128) || "Focus scope";
+    controlDefs.push({
+      id: allocateCanvasId(
+        "mixu-ctl",
+        `scope-focus:${scopeKey}`,
+        usedControlIds,
+      ),
+      label: focusLabel,
+      kind: "button",
+      action: {
+        type: "camera.focus",
+        target: group.groupId,
+        zoom: 0.9,
+        durationMs: 300,
+      },
+    });
+  }
+  const evidenceEntries = [...evidenceNodeIds.entries()].sort((left, right) =>
+    compareLexical(left[0], right[0]),
+  );
+  for (const [evidenceId, evidenceNodeId] of evidenceEntries) {
+    if (controlDefs.length >= NARRATIVE_CANVAS_MAX_CONTROLS) {
+      break;
+    }
+    const label =
+      sanitizeCanvasText(`Toggle evidence: ${evidenceId}`, 128) ||
+      "Toggle evidence";
+    controlDefs.push({
+      id: allocateCanvasId(
+        "mixu-ctl",
+        `evidence:${evidenceId}`,
+        usedControlIds,
+      ),
+      label,
+      kind: "toggle",
+      action: { type: "node.toggle", target: evidenceNodeId },
+    });
+  }
+
+  if (controlDefs.length > 0) {
+    if (nodes.length >= NARRATIVE_CANVAS_MAX_NODES) {
+      truncatedNodes = true;
+    } else {
+      const controlNodeId = allocateCanvasId(
+        "mixu-controls",
+        "narrative-controls",
+        usedNodeIds,
+      );
+      const controlSize = CANVAS_NODE_SIZES.control ?? {
+        width: 360,
+        height: 220,
+      };
+      nodes.push({
+        id: controlNodeId,
+        type: "control",
+        typeVersion: 1,
+        position: { x: 80, y: cursorY + 40 },
+        size: { width: controlSize.width, height: controlSize.height },
+        zIndex: 5,
+        layerId: CANVAS_DEFAULT_LAYER_IDS.foreground,
+        data: {
+          title: "Narrative Controls",
+          text: "Toggle visible scope frames, focus a scope, or show and hide projected evidence cards. Changing the reveal horizon, scope, query, kind, or limit requires the host to re-project the source document; controls never edit the source or core records.",
+        },
+        extensions: {
+          "kveria.actor": {
+            schemaVersion: 1,
+            enabled: true,
+            controls: controlDefs,
+          },
+        },
+        style: {
+          fill: "#fff7ed",
+          stroke: "#c2410c",
+          textColor: "#0f172a",
+          strokeWidth: 1.5,
+        },
+      });
+    }
+  }
+
+  const edges: NarrativeCanvasEdge[] = [];
+  let truncatedEdges = false;
+  let skippedProjectedEdges = 0;
+  const linkEndpoints = new Map<string, readonly [string, string]>();
+
+  const addEdge = (
+    rawKey: string,
+    source: string,
+    target: string,
+    edgeType: "default" | "smoothstep",
+    label: string | undefined,
+    dataType: string,
+    stroke: string,
+  ): boolean => {
+    if (edges.length >= NARRATIVE_CANVAS_MAX_EDGES) {
+      truncatedEdges = true;
+      return false;
+    }
+    const safeLabel = label !== undefined ? sanitizeCanvasText(label, 200) : "";
+    const edge: NarrativeCanvasEdge = {
+      id: allocateCanvasId("mixu-edge", rawKey, usedEdgeIds),
+      typeVersion: 1,
+      source,
+      target,
+      type: edgeType,
+      ...(safeLabel.length > 0 ? { label: safeLabel } : {}),
+      dataType,
+      layerId: CANVAS_DEFAULT_LAYER_IDS.default,
+      style: {
+        stroke,
+        textColor: "#0f172a",
+        strokeWidth: 1.5,
+        opacity: 0.9,
+      },
+    };
+    edges.push(edge);
+    return true;
+  };
+
+  for (const item of orderedItems) {
+    switch (item.itemKind) {
+      case "assertion": {
+        const assertionNodeId = assertionNodeIds.get(item.assertion_id);
+        if (assertionNodeId === undefined) {
+          break;
+        }
+        const subjectNodeId = entityNodeIds.get(item.subject_id);
+        if (subjectNodeId !== undefined) {
+          addEdge(
+            `assertion-subject:${item.assertion_id}`,
+            subjectNodeId,
+            assertionNodeId,
+            "default",
+            item.predicate.length > 0 ? item.predicate : "subject",
+            "mixu.assertion-subject",
+            "#2563eb",
+          );
+        }
+        const objectEntityId = item.object_ref.entity_id;
+        if (objectEntityId !== undefined) {
+          const objectNodeId = entityNodeIds.get(objectEntityId);
+          if (objectNodeId !== undefined) {
+            addEdge(
+              `assertion-object:${item.assertion_id}`,
+              assertionNodeId,
+              objectNodeId,
+              "default",
+              "object",
+              "mixu.assertion-object",
+              "#2563eb",
+            );
+          }
+        }
+        const evidenceNodeId = evidenceNodeIds.get(item.evidence.evidence_id);
+        if (evidenceNodeId !== undefined) {
+          addEdge(
+            `assertion-evidence:${item.assertion_id}`,
+            evidenceNodeId,
+            assertionNodeId,
+            "smoothstep",
+            "evidence",
+            "mixu.assertion-evidence",
+            "#475569",
+          );
+        }
+        break;
+      }
+      case "event": {
+        const eventNodeId = eventNodeIds.get(item.event_id);
+        if (eventNodeId === undefined) {
+          break;
+        }
+        const seenParticipants = new Set<string>();
+        for (const participantId of item.participant_ids) {
+          if (seenParticipants.has(participantId)) {
+            continue;
+          }
+          seenParticipants.add(participantId);
+          const entityNodeId = entityNodeIds.get(participantId);
+          if (entityNodeId === undefined) {
+            continue;
+          }
+          addEdge(
+            `event-participant:${item.event_id}:${participantId}`,
+            eventNodeId,
+            entityNodeId,
+            "smoothstep",
+            "participant",
+            "mixu.event-participant",
+            "#7c3aed",
+          );
+        }
+        break;
+      }
+      case "identity_link": {
+        const sourceNodeId = entityNodeIds.get(item.entity_ids[0]);
+        const targetNodeId = entityNodeIds.get(item.entity_ids[1]);
+        if (sourceNodeId === undefined || targetNodeId === undefined) {
+          skippedProjectedEdges += 1;
+          break;
+        }
+        const created = addEdge(
+          `identity:${item.link_id}`,
+          sourceNodeId,
+          targetNodeId,
+          "smoothstep",
+          `Identity · ${item.kind} · ${item.relation} · ${item.epistemic_status}${item.collapsed ? " · collapsed" : ""}`,
+          "mixu.identity-link",
+          "#9333ea",
+        );
+        if (created) {
+          linkEndpoints.set(item.link_id, [sourceNodeId, targetNodeId]);
+        }
+        break;
+      }
+      case "overlay": {
+        const overlayNodeId = overlayNodeIds.get(item.overlay_id);
+        if (overlayNodeId === undefined) {
+          break;
+        }
+        const targets: string[] = [];
+        switch (item.object_type) {
+          case "ENTITY": {
+            const target = entityNodeIds.get(item.object_id);
+            if (target !== undefined) {
+              targets.push(target);
+            }
+            break;
+          }
+          case "ASSERTION": {
+            const target = assertionNodeIds.get(item.object_id);
+            if (target !== undefined) {
+              targets.push(target);
+            }
+            break;
+          }
+          case "EVENT": {
+            const target = eventNodeIds.get(item.object_id);
+            if (target !== undefined) {
+              targets.push(target);
+            }
+            break;
+          }
+          case "EDGE": {
+            const endpoints = linkEndpoints.get(item.object_id);
+            if (endpoints !== undefined) {
+              targets.push(endpoints[0]);
+              if (endpoints[1] !== endpoints[0]) {
+                targets.push(endpoints[1]);
+              }
+            }
+            break;
+          }
+        }
+        if (targets.length === 0) {
+          skippedProjectedEdges += 1;
+          break;
+        }
+        for (let index = 0; index < targets.length; index += 1) {
+          const target = targets[index];
+          if (target === undefined) {
+            continue;
+          }
+          addEdge(
+            `overlay:${item.overlay_id}:${index}`,
+            overlayNodeId,
+            target,
+            "default",
+            "overlay",
+            "mixu.overlay-target",
+            "#db2777",
+          );
+        }
+        break;
+      }
+      case "entity":
+      case "scope":
+        break;
+    }
+  }
+
+  if (truncatedNodes) {
+    pushCanvasWarning(
+      warnings,
+      `Truncated narrative canvas to ${NARRATIVE_CANVAS_MAX_NODES} nodes.`,
+    );
+  }
+  if (truncatedEdges) {
+    pushCanvasWarning(
+      warnings,
+      `Truncated narrative canvas to ${NARRATIVE_CANVAS_MAX_EDGES} edges.`,
+    );
+  }
+  if (skippedProjectedEdges > 0) {
+    pushCanvasWarning(
+      warnings,
+      `Skipped ${skippedProjectedEdges} projected narrative edge(s) whose targets were not in the projected node slice.`,
+    );
+  }
+
+  return {
+    format: "kveria.canvas",
+    schemaVersion: 2,
+    id: MIXU_NARRATIVE_CANVAS_DOCUMENT_ID,
+    title,
+    layers: createNarrativeCanvasLayers(),
+    nodes,
+    edges,
+    resources: [],
+    strokes: [],
+    extensions: {
+      "kveria.actorWorld": {
+        schemaVersion: 1,
+      },
+    },
+  };
+}
+
+/**
+ * Projects a Mixu narrative graph document into a deterministic, spoiler-safe
+ * `.kvcanvas` schema v2 document at the requested reader reveal horizon.
+ *
+ * Time Complexity: O(N log N) dominated by projection and deterministic layout.
+ * Space Complexity: O(N) proportional to projected visible items and nodes.
+ *
+ * @param params `canvas.project` RPC params (`viewerId`, `source`, `params`).
+ * @returns Validated projection document and bounded advisory warnings.
+ * @throws {Error} If params, source document, filters, or graph records are invalid.
+ */
+export function projectMixuNarrativeCanvas(
+  params: unknown,
+): NarrativeCanvasProjectionResult {
+  try {
+    const record = expectPlainObject(params, "canvas.project params");
+    if (
+      record.viewerId !== undefined &&
+      record.viewerId !== MIXU_NARRATIVE_VIEWER_ID
+    ) {
+      throw new Error("Unsupported mixu-narrative viewer id.");
+    }
+    const source = readCanvasProjectionSource(record.source);
+    const overrides = parseCanvasParamOverrides(record.params);
+    const rawContent = resolveCanvasSourceContent(source);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawContent);
+    } catch {
+      throw new Error("Narrative canvas document is not valid JSON.");
+    }
+    if (!isPlainObject(parsed)) {
+      throw new Error("Narrative canvas document root must be a JSON object.");
+    }
+    const projectionInput = buildCanvasProjectionInput(parsed, overrides);
+    const projection = projectNarrativeGraph(projectionInput);
+    const title = resolveNarrativeCanvasTitle(parsed.title, source);
+    const warnings: string[] = [];
+    if (overrides.ignoredCount > 0) {
+      pushCanvasWarning(
+        warnings,
+        "Ignored unsupported narrative canvas projection parameter(s).",
+      );
+    }
+    if (projection.truncated) {
+      pushCanvasWarning(
+        warnings,
+        `Narrative projection truncated visible matches to limit ${projection.limit}.`,
+      );
+    }
+    const document = buildNarrativeCanvasDocument(projection, title, warnings);
+    const payloadBytes = new TextEncoder().encode(
+      JSON.stringify({ document, warnings }),
+    ).byteLength;
+    if (payloadBytes > 4_194_304) {
+      throw new Error(
+        "Narrative canvas projection exceeds maximum payload size.",
+      );
+    }
+    return { document, warnings };
+  } catch (error) {
+    throw new Error(sanitizeCanvasErrorMessage(error), { cause: error });
+  }
+}
+
+/**
+ * Handles the contributed `canvas.project` RPC method for the
+ * `narrative-graph` Canvas projection viewer.
+ *
+ * Time Complexity: O(N log N) dominated by projection and layout.
+ * Space Complexity: O(N).
+ *
+ * @param params Host-forwarded `canvas.project` parameters.
+ * @returns Deterministic `.kvcanvas` schema v2 document and warnings.
+ * @throws {Error} If params, source content, filters, or graph records are invalid.
+ */
+export function handleMixuNarrativeCanvasProjectionRpc(
+  params: unknown,
+): NarrativeCanvasProjectionResult {
+  return projectMixuNarrativeCanvas(params);
+}
+
 function parseIntegerArgument(
   value: unknown,
   label: string,
@@ -3300,12 +5104,18 @@ export function handleMixuNarrativeViewerRpc(
 export function handleMixuNarrativeRpc(
   method: string,
   params: unknown,
-): NarrativeProjectionResult | NarrativeViewerRenderResult {
+):
+  | NarrativeProjectionResult
+  | NarrativeViewerRenderResult
+  | NarrativeCanvasProjectionResult {
   if (method === "tool.execute") {
     return handleMixuNarrativeToolRpc(params);
   }
   if (method === "viewer.render") {
     return handleMixuNarrativeViewerRpc(params);
+  }
+  if (method === MIXU_NARRATIVE_CANVAS_PROJECTION_METHOD) {
+    return handleMixuNarrativeCanvasProjectionRpc(params);
   }
   throw new Error(`Unsupported mixu-narrative plugin method: ${method}`);
 }

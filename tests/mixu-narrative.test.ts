@@ -2,16 +2,24 @@ import { Buffer } from "node:buffer";
 import { Worker } from "node:worker_threads";
 import { describe, expect, test } from "bun:test";
 import {
+  MIXU_NARRATIVE_CANVAS_PROJECTION_METHOD,
   MIXU_NARRATIVE_TOOL_NAME,
+  NARRATIVE_CANVAS_MAX_CONTROLS,
+  NARRATIVE_CANVAS_MAX_EDGES,
+  NARRATIVE_CANVAS_MAX_NODES,
   NARRATIVE_MAX_EVIDENCE_EXCERPT_CHARS,
   NARRATIVE_MAX_LIMIT,
   NARRATIVE_MAX_QUERY_CHARS,
+  handleMixuNarrativeCanvasProjectionRpc,
   handleMixuNarrativeRpc,
   handleMixuNarrativeToolRpc,
   handleMixuNarrativeViewerRpc,
   normalizeNarrativeGraph,
+  projectMixuNarrativeCanvas,
   projectNarrativeGraph,
   renderMixuNarrativeViewer,
+  type NarrativeCanvasNode,
+  type NarrativeCanvasProjectionResult,
   type NarrativeProjectedAssertionItem,
   type NarrativeProjectedEntityItem,
   type NarrativeProjectedIdentityLinkItem,
@@ -633,6 +641,319 @@ function findOverlay(
     (item): item is NarrativeProjectedOverlayItem =>
       item.itemKind === "overlay" && item.overlay_id === overlayId,
   );
+}
+
+const TEST_CANVAS_SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const TEST_CANVAS_TOKEN_RE = /^[A-Za-z][A-Za-z0-9._:-]{0,63}$/;
+const TEST_CANVAS_COLOR_RE =
+  /^(?:#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})|token:[a-z0-9_.-]+|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/i;
+const TEST_CANVAS_UNSAFE_PATTERNS: readonly RegExp[] = [
+  /<\s*\/?\s*(?:script|iframe|object|embed|style|link|meta)\b/i,
+  /javascript\s*:/i,
+  /vbscript\s*:/i,
+  /data\s*:\s*text\/html/i,
+];
+function hasCanvasControlChars(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function assertSafeCanvasString(
+  value: unknown,
+  label: string,
+  maxChars: number,
+  allowEmpty = true,
+): void {
+  expect(typeof value, label).toBe("string");
+  const text = value as string;
+  expect(text.length, label).toBeLessThanOrEqual(maxChars);
+  if (!allowEmpty) {
+    expect(text.trim().length, label).toBeGreaterThan(0);
+  }
+  expect(hasCanvasControlChars(text), label).toBe(false);
+  for (const pattern of TEST_CANVAS_UNSAFE_PATTERNS) {
+    expect(pattern.test(text), `${label} markup`).toBe(false);
+  }
+}
+
+function assertCanvasColor(value: unknown, label: string): void {
+  expect(typeof value, label).toBe("string");
+  expect(TEST_CANVAS_COLOR_RE.test(value as string), label).toBe(true);
+}
+
+function assertNoForbiddenKeys(value: unknown, path = "root"): void {
+  if (Array.isArray(value)) {
+    value.forEach((item, index) =>
+      assertNoForbiddenKeys(item, `${path}[${index}]`),
+    );
+    return;
+  }
+  if (typeof value !== "object" || value === null) {
+    return;
+  }
+  for (const [key, child] of Object.entries(value)) {
+    expect(["__proto__", "constructor", "prototype"]).not.toContain(key);
+    assertNoForbiddenKeys(child, `${path}.${key}`);
+  }
+}
+
+function assertSafeStringTree(
+  value: unknown,
+  path: string,
+  maxChars = 100_000,
+): void {
+  if (Array.isArray(value)) {
+    value.forEach((item, index) =>
+      assertSafeStringTree(item, `${path}[${index}]`, maxChars),
+    );
+    return;
+  }
+  if (typeof value === "string") {
+    expect(hasCanvasControlChars(value), path).toBe(false);
+    for (const pattern of TEST_CANVAS_UNSAFE_PATTERNS) {
+      expect(pattern.test(value), `${path} markup`).toBe(false);
+    }
+    expect(value.length, path).toBeLessThanOrEqual(maxChars);
+    return;
+  }
+  if (typeof value === "object" && value !== null) {
+    for (const [key, child] of Object.entries(value)) {
+      expect(hasCanvasControlChars(key), `${path}.${key}`).toBe(false);
+      assertSafeStringTree(child, `${path}.${key}`, maxChars);
+    }
+  }
+}
+
+function assertValidCanvasProjection(
+  result: NarrativeCanvasProjectionResult,
+): void {
+  expect(Object.keys(result).sort()).toEqual(["document", "warnings"]);
+  expect(Array.isArray(result.warnings)).toBe(true);
+  expect(result.warnings.length).toBeLessThanOrEqual(64);
+  for (const warning of result.warnings) {
+    assertSafeCanvasString(warning, "warning", 512, false);
+  }
+  const doc = result.document;
+  expect(doc.format).toBe("kveria.canvas");
+  expect(doc.schemaVersion).toBe(2);
+  expect(TEST_CANVAS_SAFE_ID_RE.test(doc.id)).toBe(true);
+  assertSafeCanvasString(doc.title, "document.title", 512);
+  expect(doc.resources).toEqual([]);
+  expect(doc.strokes).toEqual([]);
+  expect(doc.layers).toEqual([
+    {
+      id: "layer-background",
+      name: "Background",
+      order: 0,
+      visible: true,
+      locked: false,
+      opacity: 1,
+      kind: "background",
+    },
+    {
+      id: "layer-default",
+      name: "Default",
+      order: 1,
+      visible: true,
+      locked: false,
+      opacity: 1,
+      kind: "default",
+    },
+    {
+      id: "layer-foreground",
+      name: "Foreground Ink",
+      order: 2,
+      visible: true,
+      locked: false,
+      opacity: 1,
+      kind: "foreground",
+    },
+  ]);
+  expect(doc.extensions["kveria.linkedView"]).toBeUndefined();
+  expect(doc.extensions["kveria.actorWorld"]).toEqual({ schemaVersion: 1 });
+  assertSafeStringTree(doc, "document");
+  assertNoForbiddenKeys(doc);
+  const json = JSON.stringify(result);
+  expect(json).not.toContain("kveria.linkedView");
+
+  expect(doc.nodes.length).toBeLessThanOrEqual(NARRATIVE_CANVAS_MAX_NODES);
+  expect(doc.edges.length).toBeLessThanOrEqual(NARRATIVE_CANVAS_MAX_EDGES);
+  const layerIds = new Set(doc.layers.map((layer) => layer.id));
+  const nodesById = new Map<string, NarrativeCanvasNode>();
+  for (const node of doc.nodes) {
+    expect(TEST_CANVAS_SAFE_ID_RE.test(node.id), node.id).toBe(true);
+    expect(nodesById.has(node.id), `duplicate node ${node.id}`).toBe(false);
+    nodesById.set(node.id, node);
+    expect(TEST_CANVAS_TOKEN_RE.test(node.type), node.type).toBe(true);
+    expect(Number.isInteger(node.typeVersion)).toBe(true);
+    expect(node.typeVersion).toBeGreaterThanOrEqual(1);
+    expect(Number.isFinite(node.position.x)).toBe(true);
+    expect(Number.isFinite(node.position.y)).toBe(true);
+    expect(Math.abs(node.position.x)).toBeLessThanOrEqual(100_000_000);
+    expect(Math.abs(node.position.y)).toBeLessThanOrEqual(100_000_000);
+    expect(node.size.width).toBeGreaterThanOrEqual(1);
+    expect(node.size.height).toBeGreaterThanOrEqual(1);
+    if (node.layerId !== undefined) {
+      expect(layerIds.has(node.layerId), `layer ${node.layerId}`).toBe(true);
+    }
+    if (node.style !== undefined) {
+      for (const key of Object.keys(node.style)) {
+        expect([
+          "fill",
+          "stroke",
+          "textColor",
+          "opacity",
+          "strokeWidth",
+          "fontSize",
+        ]).toContain(key);
+      }
+      for (const key of ["fill", "stroke", "textColor"] as const) {
+        if (node.style[key] !== undefined) {
+          assertCanvasColor(node.style[key], `node ${node.id}.${key}`);
+        }
+      }
+      if (typeof node.style.opacity === "number") {
+        expect(node.style.opacity).toBeGreaterThanOrEqual(0);
+        expect(node.style.opacity).toBeLessThanOrEqual(1);
+      }
+    }
+    expect(typeof node.data).toBe("object");
+    expect(node.data).not.toBeNull();
+  }
+  const groupNodeIds = new Set(
+    doc.nodes.filter((node) => node.type === "group").map((node) => node.id),
+  );
+  const nodeIds = new Set(doc.nodes.map((node) => node.id));
+  for (const node of doc.nodes) {
+    if (node.parentId !== undefined) {
+      expect(groupNodeIds.has(node.parentId), `parent ${node.parentId}`).toBe(
+        true,
+      );
+    }
+    const actor = node.extensions?.["kveria.actor"] as
+      | {
+          readonly schemaVersion: number;
+          readonly controls?: readonly {
+            readonly id: string;
+            readonly label: string;
+            readonly kind?: string;
+            readonly action: {
+              readonly type: string;
+              readonly target?: string;
+            };
+          }[];
+        }
+      | undefined;
+    if (actor === undefined) {
+      continue;
+    }
+    expect(actor.schemaVersion).toBe(1);
+    const controls = actor.controls ?? [];
+    expect(controls.length).toBeLessThanOrEqual(NARRATIVE_CANVAS_MAX_CONTROLS);
+    const controlIds = new Set<string>();
+    for (const control of controls) {
+      expect(TEST_CANVAS_SAFE_ID_RE.test(control.id)).toBe(true);
+      expect(controlIds.has(control.id)).toBe(false);
+      controlIds.add(control.id);
+      assertSafeCanvasString(control.label, "control.label", 128, false);
+      expect(["button", "toggle", undefined]).toContain(control.kind);
+      expect([
+        "node.show",
+        "node.hide",
+        "node.toggle",
+        "group.expand",
+        "group.collapse",
+        "group.toggle",
+        "camera.focus",
+      ]).toContain(control.action.type);
+      const target = control.action.target;
+      expect(typeof target).toBe("string");
+      if (control.action.type.startsWith("group.")) {
+        expect(groupNodeIds.has(target as string)).toBe(true);
+      } else {
+        expect(nodeIds.has(target as string)).toBe(true);
+      }
+    }
+  }
+
+  const edgeIds = new Set<string>();
+  for (const edge of doc.edges) {
+    expect(TEST_CANVAS_SAFE_ID_RE.test(edge.id), edge.id).toBe(true);
+    expect(edgeIds.has(edge.id)).toBe(false);
+    edgeIds.add(edge.id);
+    expect(Number.isInteger(edge.typeVersion)).toBe(true);
+    expect(edge.typeVersion).toBeGreaterThanOrEqual(1);
+    expect(nodeIds.has(edge.source), `edge source ${edge.source}`).toBe(true);
+    expect(nodeIds.has(edge.target), `edge target ${edge.target}`).toBe(true);
+    expect(["default", "straight", "step", "smoothstep", "bezier"]).toContain(
+      edge.type,
+    );
+    if (edge.label !== undefined) {
+      assertSafeCanvasString(edge.label, `edge ${edge.id}.label`, 512);
+    }
+    if (edge.dataType !== undefined) {
+      expect(TEST_CANVAS_TOKEN_RE.test(edge.dataType)).toBe(true);
+    }
+    if (edge.layerId !== undefined) {
+      expect(layerIds.has(edge.layerId)).toBe(true);
+    }
+  }
+}
+
+function buildLargeCanvasGraph(
+  assertionCount: number,
+): Record<string, unknown> {
+  const evidenceAnchors = Array.from(
+    { length: assertionCount },
+    (_, index) => ({
+      evidence_id: `ev_${index}`,
+      reveal_ordinal: 1,
+      locator: {
+        href: `text/ch${index}.xhtml`,
+        type: "application/xhtml+xml",
+        title: `Chapter ${index}`,
+      },
+      excerpt_policy: "LOCATOR_ONLY",
+    }),
+  );
+  const assertions = Array.from({ length: assertionCount }, (_, index) => ({
+    assertion_id: `a_${String(index).padStart(3, "0")}`,
+    subject_id: "e_sub",
+    predicate: `pred_${index}`,
+    object_ref: { entity_id: "e_sub" },
+    attribution: { kind: "NARRATOR" },
+    first_reveal: 1,
+    evidence_anchor_id: `ev_${index}`,
+    epistemic_status: "OBSERVED",
+  }));
+  return {
+    graph_schema_version: 1,
+    entities: [
+      {
+        entity_id: "e_sub",
+        entity_type: "PERSON",
+        first_reveal: 1,
+        canonical_name_id: "n_sub",
+        notes: "SECRET CANVAS NOTES NEVER PROJECTED",
+      },
+    ],
+    entity_names: [
+      {
+        name_id: "n_sub",
+        entity_id: "e_sub",
+        display_text: "Subject",
+        first_reveal: 1,
+        name_kind: "CANONICAL",
+      },
+    ],
+    evidence_anchors: evidenceAnchors,
+    assertions,
+  };
 }
 
 describe("Mixu Narrative Domain Profile Official Plugin", () => {
@@ -1428,6 +1749,489 @@ describe("Mixu Narrative Domain Profile Official Plugin", () => {
       expect(errorResponse.id).toBe("mixu-error");
       expect(errorResponse.error?.code).toBe("PLUGIN_EXEC_ERROR");
       expect(errorResponse.error?.message).toContain("Unsupported");
+    } finally {
+      await worker.terminate();
+    }
+  });
+
+  test("canvas.project returns a deterministic valid .kvcanvas v2 projection", () => {
+    const document = {
+      title: "Locked Stair <script>alert(1)</script>",
+      graph: createFixtureGraph(),
+      horizon: 8,
+      limit: 100,
+      query: "",
+    };
+    const params = {
+      viewerId: "narrative-graph",
+      source: {
+        path: "/home/alice/private/locked.narrative.json",
+        relativePath: "locked.narrative.json",
+        extension: ".narrative.json",
+        mimeType: "application/json",
+        contentText: JSON.stringify(document),
+      },
+      params: {},
+    };
+    const first = projectMixuNarrativeCanvas(params);
+    const second = handleMixuNarrativeCanvasProjectionRpc(params);
+    expect(JSON.stringify(first)).toBe(JSON.stringify(second));
+    assertValidCanvasProjection(first);
+
+    const doc = first.document;
+    expect(doc.id).toBe("mixu-narrative-canvas");
+    expect(doc.title).toContain("Locked Stair");
+    expect(doc.title).not.toContain("<script>");
+    const nodeTypes = new Set(doc.nodes.map((node) => node.type));
+    expect(nodeTypes.has("mixu.scope")).toBe(true);
+    expect(nodeTypes.has("mixu.entity")).toBe(true);
+    expect(nodeTypes.has("mixu.assertion")).toBe(true);
+    expect(nodeTypes.has("mixu.event")).toBe(true);
+    expect(nodeTypes.has("mixu.overlay")).toBe(true);
+    expect(nodeTypes.has("mixu.scope")).toBe(true);
+    expect(nodeTypes.has("evidence")).toBe(true);
+    expect(nodeTypes.has("group")).toBe(true);
+    expect(nodeTypes.has("control")).toBe(true);
+    const controlNode = doc.nodes.find((node) => node.type === "control");
+    const actor = controlNode?.extensions?.["kveria.actor"] as {
+      readonly controls?: readonly {
+        readonly action: { readonly type: string; readonly target?: string };
+      }[];
+    };
+    expect(actor.controls?.some((c) => c.action.type === "group.toggle")).toBe(
+      true,
+    );
+    expect(actor.controls?.some((c) => c.action.type === "camera.focus")).toBe(
+      true,
+    );
+    expect(actor.controls?.some((c) => c.action.type === "node.toggle")).toBe(
+      true,
+    );
+    expect(
+      doc.edges.some((edge) => edge.dataType === "mixu.assertion-subject"),
+    ).toBe(true);
+    expect(
+      doc.edges.some((edge) => edge.dataType === "mixu.assertion-object"),
+    ).toBe(true);
+    expect(
+      doc.edges.some((edge) => edge.dataType === "mixu.assertion-evidence"),
+    ).toBe(true);
+    expect(
+      doc.edges.some((edge) => edge.dataType === "mixu.event-participant"),
+    ).toBe(true);
+    expect(
+      doc.edges.some((edge) => edge.dataType === "mixu.identity-link"),
+    ).toBe(true);
+    expect(
+      doc.edges.some((edge) => edge.dataType === "mixu.overlay-target"),
+    ).toBe(true);
+
+    const json = JSON.stringify(first);
+    expect(json).not.toContain("/home/alice");
+    expect(json).not.toContain("private");
+    expect(json).not.toContain("<script>");
+
+    const fromBase64 = handleMixuNarrativeRpc(
+      MIXU_NARRATIVE_CANVAS_PROJECTION_METHOD,
+      {
+        viewerId: "narrative-graph",
+        source: {
+          path: "C:\\Users\\alice\\private\\locked.mixu.json",
+          extension: ".mixu.json",
+          contentBase64: Buffer.from(JSON.stringify(document), "utf8").toString(
+            "base64",
+          ),
+        },
+        params: {},
+      },
+    ) as NarrativeCanvasProjectionResult;
+    assertValidCanvasProjection(fromBase64);
+    const base64Json = JSON.stringify(fromBase64);
+    expect(base64Json).not.toContain("Users");
+    expect(base64Json).not.toContain("alice");
+    expect(
+      JSON.stringify(fromBase64.document.nodes.map((n) => n.data)),
+    ).not.toContain("<script>");
+  });
+
+  test("canvas.project applies bounded params overrides and accepts a bare graph", () => {
+    const graph = createFixtureGraph();
+    const wrapper = {
+      title: "Locked Stair",
+      graph,
+      horizon: 1,
+      limit: 5,
+      query: "Maid",
+    };
+    const overridden = projectMixuNarrativeCanvas({
+      viewerId: "narrative-graph",
+      source: {
+        path: "locked.narrative.json",
+        extension: ".narrative.json",
+        contentText: JSON.stringify(wrapper),
+      },
+      params: {
+        horizon: 8,
+        limit: 100,
+        query: "",
+        kind: "all",
+        charOffset: 250,
+        scopeId: "scope:main",
+      },
+    });
+    assertValidCanvasProjection(overridden);
+    const overrideJson = JSON.stringify(overridden);
+    expect(overrideJson).toContain("a_1");
+    expect(overrideJson).toContain("RETRACTED");
+    expect(overrideJson).not.toContain("Embedded Diary");
+
+    const bare = projectMixuNarrativeCanvas({
+      viewerId: "narrative-graph",
+      source: {
+        path: "bare.narrative.json",
+        extension: ".narrative.json",
+        contentText: JSON.stringify(createFixtureGraph()),
+      },
+      params: { horizon: 2, limit: 100 },
+    });
+    assertValidCanvasProjection(bare);
+    expect(JSON.stringify(bare)).toContain("a_1");
+    expect(JSON.stringify(bare)).not.toContain("Lord Harrington");
+
+    const ignored = projectMixuNarrativeCanvas({
+      viewerId: "narrative-graph",
+      source: {
+        path: "locked.narrative.json",
+        extension: ".narrative.json",
+        contentText: JSON.stringify({
+          graph: createFixtureGraph(),
+          horizon: 1,
+          limit: 100,
+        }),
+      },
+      params: { mode: "preview", extraFlag: true },
+    });
+    assertValidCanvasProjection(ignored);
+    expect(ignored.warnings).toContain(
+      "Ignored unsupported narrative canvas projection parameter(s).",
+    );
+
+    const scalar = projectMixuNarrativeCanvas({
+      viewerId: "narrative-graph",
+      source: {
+        path: "locked.narrative.json",
+        extension: ".narrative.json",
+        contentText: JSON.stringify({
+          graph: createFixtureGraph(),
+          horizon: 1,
+          limit: 100,
+        }),
+      },
+      params: { query: "kitchen", kind: "assertion", limit: 5 },
+    });
+    assertValidCanvasProjection(scalar);
+
+    for (const badParams of [
+      { horizon: -1 },
+      { horizon: 1.5 },
+      { charOffset: -2 },
+      { scopeId: "" },
+      { scopeId: 4 },
+      { query: "q".repeat(NARRATIVE_MAX_QUERY_CHARS + 1) },
+      { kind: "bogus<script>alert(1)</script>" },
+      { limit: 0 },
+      { limit: NARRATIVE_MAX_LIMIT + 1 },
+    ]) {
+      expect(() =>
+        projectMixuNarrativeCanvas({
+          viewerId: "narrative-graph",
+          source: {
+            path: "/home/alice/secret/locked.narrative.json",
+            extension: ".narrative.json",
+            contentText: JSON.stringify({
+              graph: createFixtureGraph(),
+              horizon: 1,
+              limit: 100,
+            }),
+          },
+          params: badParams,
+        }),
+      ).toThrow();
+      try {
+        projectMixuNarrativeCanvas({
+          viewerId: "narrative-graph",
+          source: {
+            path: "/home/alice/secret/locked.narrative.json",
+            extension: ".narrative.json",
+            contentText: JSON.stringify({
+              graph: createFixtureGraph(),
+              horizon: 1,
+              limit: 100,
+            }),
+          },
+          params: badParams,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        expect(message).not.toContain("/home/alice");
+        expect(message).not.toContain("<script>");
+      }
+    }
+  });
+
+  test("canvas.project omits hidden records, aliases, evidence, qualifiers, notes, and unsafe markup", () => {
+    const graph = {
+      ...createFixtureGraph(),
+      entities: (
+        createFixtureGraph().entities as readonly Record<string, unknown>[]
+      ).map((entity) =>
+        entity.entity_id === "e_maid"
+          ? { ...entity, notes: "SECRET CANVAS NOTES NEVER PROJECTED" }
+          : entity,
+      ),
+    };
+    const result = projectMixuNarrativeCanvas({
+      viewerId: "narrative-graph",
+      source: {
+        path: "/home/alice/private/locked.narrative.json",
+        extension: ".narrative.json",
+        contentText: JSON.stringify({
+          title: "Locked <script>alert(1)</script> javascript:alert(2)",
+          graph,
+          horizon: 4,
+          limit: 100,
+          query: "",
+        }),
+      },
+      params: {},
+    });
+    assertValidCanvasProjection(result);
+    const json = JSON.stringify(result);
+    for (const forbidden of [
+      "SECRET CANVAS NOTES NEVER PROJECTED",
+      "a_future",
+      "a_inferred",
+      "a_hidden_anchor",
+      "a_hidden_subject",
+      "a_target_hidden",
+      "e_secret",
+      "Secret Culprit",
+      "Lord Harrington",
+      "Diary Writer",
+      "Canonical Name",
+      "Hidden Anchor Name",
+      "n_guest_hidden_anchor",
+      "ev_hidden_anchor",
+      "ev_hidden_context",
+      "secret excerpt should never show",
+      "Embedded Diary",
+      "Kelvin's Theory",
+      "Orphan Scope",
+      "scope:inner/diary",
+      "scope:theory/kelvin",
+      "scope:orphan",
+      "event_hidden_evidence",
+      "link_guest_lord",
+      "tr_maid_retracted",
+      "Maid withdrew",
+      "a_2",
+      "e_lord",
+      "/home/alice",
+      "private/locked",
+      "<script>",
+      "javascript:",
+    ]) {
+      expect(json, forbidden).not.toContain(forbidden);
+    }
+    expect(json).not.toContain('"__proto__"');
+    expect(json).not.toContain('"constructor"');
+    expect(json).not.toContain('"prototype"');
+    expect(json).not.toContain('"notes"');
+    expect(json).toContain("ov_maid_note");
+    expect(json).toContain("remember alibi");
+    expect(json).toContain("a_1");
+
+    const hiddenScopeFilter = projectMixuNarrativeCanvas({
+      viewerId: "narrative-graph",
+      source: {
+        path: "locked.narrative.json",
+        extension: ".narrative.json",
+        contentText: JSON.stringify({
+          graph: createFixtureGraph(),
+          horizon: 3,
+          scopeId: "scope:inner/diary",
+          limit: 100,
+        }),
+      },
+      params: {},
+    });
+    assertValidCanvasProjection(hiddenScopeFilter);
+    expect(hiddenScopeFilter.document.nodes).toEqual([]);
+    expect(hiddenScopeFilter.document.edges).toEqual([]);
+    expect(JSON.stringify(hiddenScopeFilter)).not.toContain(
+      "scope:inner/diary",
+    );
+  });
+
+  test("canvas.project reports safe errors without host paths or raw source", () => {
+    const base = {
+      viewerId: "narrative-graph",
+      source: {
+        path: "/home/alice/private/secret.narrative.json",
+        extension: ".narrative.json",
+      },
+      params: {},
+    };
+    const cases: unknown[] = [
+      null,
+      { ...base, source: { ...base.source, contentText: "" } },
+      { ...base, source: { ...base.source, contentText: "{not-json" } },
+      { ...base, source: { ...base.source, contentText: "[]" } },
+      {
+        ...base,
+        source: { ...base.source, contentText: JSON.stringify({ graph: {} }) },
+      },
+      {
+        ...base,
+        source: {
+          ...base.source,
+          contentText: JSON.stringify({ graph: "bad-json", horizon: 1 }),
+        },
+      },
+      {
+        ...base,
+        source: {
+          ...base.source,
+          contentBase64: "not base64 !!!",
+        },
+      },
+      {
+        ...base,
+        viewerId: "other-viewer",
+        source: { ...base.source, contentText: "{}" },
+      },
+      { ...base, params: "bad" },
+      {
+        ...base,
+        source: {
+          ...base.source,
+          contentText: "x".repeat(2_000_001),
+        },
+      },
+    ];
+    for (const request of cases) {
+      let message = "";
+      try {
+        projectMixuNarrativeCanvas(request);
+      } catch (error) {
+        message = error instanceof Error ? error.message : String(error);
+      }
+      expect(message.length).toBeGreaterThan(0);
+      expect(message).not.toContain("/home/alice");
+      expect(message).not.toContain("secret.narrative.json");
+      expect(message).not.toContain("{not-json");
+      expect(message).not.toContain("{");
+      expect(message).not.toContain("<");
+    }
+  });
+
+  test("canvas.project enforces node and edge caps with deterministic warnings", () => {
+    const document = {
+      title: "Large Graph",
+      graph: buildLargeCanvasGraph(100),
+      horizon: 1,
+      limit: 100,
+      query: "",
+    };
+    const request = {
+      viewerId: "narrative-graph",
+      source: {
+        path: "large.narrative.json",
+        extension: ".narrative.json",
+        contentText: JSON.stringify(document),
+      },
+      params: {},
+    };
+    const first = projectMixuNarrativeCanvas(request);
+    const second = projectMixuNarrativeCanvas(request);
+    expect(JSON.stringify(first)).toBe(JSON.stringify(second));
+    assertValidCanvasProjection(first);
+    expect(first.document.nodes.length).toBeLessThanOrEqual(
+      NARRATIVE_CANVAS_MAX_NODES,
+    );
+    expect(first.document.edges.length).toBeLessThanOrEqual(
+      NARRATIVE_CANVAS_MAX_EDGES,
+    );
+    expect(
+      first.warnings.some((warning) =>
+        warning.includes(
+          `Truncated narrative canvas to ${NARRATIVE_CANVAS_MAX_NODES} nodes.`,
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      first.warnings.some((warning) =>
+        warning.includes(
+          `Truncated narrative canvas to ${NARRATIVE_CANVAS_MAX_EDGES} edges.`,
+        ),
+      ),
+    ).toBe(true);
+    const json = JSON.stringify(first);
+    expect(json).not.toContain("SECRET CANVAS NOTES NEVER PROJECTED");
+    expect(JSON.stringify(first.warnings).length).toBeLessThanOrEqual(64 * 512);
+  });
+
+  test("worker canvas.project RPC serves deterministic projection and safe errors", async () => {
+    const worker = new Worker(
+      new URL(
+        "../plugins/official/mixu-narrative/src/index.ts",
+        import.meta.url,
+      ),
+    );
+    try {
+      const request = {
+        viewerId: "narrative-graph",
+        source: {
+          path: "/home/alice/private/locked.narrative.json",
+          extension: ".narrative.json",
+          contentText: JSON.stringify({
+            title: "Locked Stair",
+            graph: createFixtureGraph(),
+            horizon: 8,
+            limit: 100,
+          }),
+        },
+        params: {},
+      };
+      const response = await sendWorkerRequest(worker, {
+        id: "mixu-canvas-ok",
+        method: "canvas.project",
+        params: request,
+      });
+      expect(response.id).toBe("mixu-canvas-ok");
+      expect(response.error).toBeUndefined();
+      const result = response.result as NarrativeCanvasProjectionResult;
+      assertValidCanvasProjection(result);
+      expect(JSON.stringify(result)).not.toContain("/home/alice");
+      const direct = projectMixuNarrativeCanvas(request);
+      expect(JSON.stringify(result)).toBe(JSON.stringify(direct));
+
+      const errorResponse = await sendWorkerRequest(worker, {
+        id: "mixu-canvas-error",
+        method: "canvas.project",
+        params: {
+          viewerId: "narrative-graph",
+          source: {
+            path: "/home/alice/private/broken.narrative.json",
+            extension: ".narrative.json",
+            contentText: "{broken",
+          },
+          params: {},
+        },
+      });
+      expect(errorResponse.id).toBe("mixu-canvas-error");
+      expect(errorResponse.error?.code).toBe("PLUGIN_EXEC_ERROR");
+      expect(errorResponse.error?.message).not.toContain("/home/alice");
     } finally {
       await worker.terminate();
     }
