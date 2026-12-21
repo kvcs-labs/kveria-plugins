@@ -1,6 +1,6 @@
 # kveria-plugins
 
-> Incubation repository (`v0.0.1`) in [Kveria](https://github.com/kvcs-labs/kveria) (`kvcs-labs/kveria-plugins`).
+> Incubation repository (`v0.1.0`) in [Kveria](https://github.com/kvcs-labs/kveria) (`kvcs-labs/kveria-plugins`).
 
 Official optional plugins, SHA-256 pinned unified `.kvpkg` (`tar.gz`) plugin registry, automated capability-escalation PR triage, and Cloudflare R2 catalog distribution (`https://plugins.kveria.com`) for the Kveria workbench.
 
@@ -21,7 +21,7 @@ On pushes to `main` touching `registry/` or `plugins/` (and via manual `workflow
 
 1. Validates `registry/catalog.v1.json`, `registry/revoked.json`, and official plugin manifests in strict mode, including full `contributes`/`extensions` structure and manifest-to-catalog parity for capabilities, host rules, kind, runtime, license, platforms, and contributions.
 2. Stages deterministic distribution artifacts into `dist/r2/`, including `catalog.v1.json`, `revoked.json`, basename-verifiable `.sha256` sidecars (`cd dist/r2 && sha256sum -c catalog.v1.json.sha256`), `bundles/CHECKSUMS.sha256`, packed `.kvpkg` bundles under `bundles/<id>/<version>/`, and active manifests under `manifests/<id>/<version>/manifest.json`. Every advertised URL must map to an emitted file using canonical `https://plugins.kveria.com/...` paths.
-3. Publishes artifacts to Cloudflare R2 (`https://plugins.kveria.com`) via S3-compatible sync when R2 secrets are configured (cleanly skipping with a workflow notice during private `v0.0.1` incubation when credentials are absent). Private and air-gapped teams can mirror the exact same static directory structure onto any internal HTTP/object store.
+3. Publishes artifacts to Cloudflare R2 (`https://plugins.kveria.com`) via S3-compatible sync when R2 secrets are configured (cleanly skipping with a workflow notice during private `v0.1.0` incubation when credentials are absent). Private and air-gapped teams can mirror the exact same static directory structure onto any internal HTTP/object store.
 
 ## PR Submission Rules
 
